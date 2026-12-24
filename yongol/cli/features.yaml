@@ -1,0 +1,25 @@
+features:
+  - id: talk
+    name: 통문의 https 문
+    desc: 책상에서 한 번 묻고 끊는 참가자가 키로 통문에 발행하고, 답을 기다리고, 쌓인 것을 받아 간다.
+    ops:
+      - op: Login
+        path: "tongctl login"
+        desc: 키를 만들어 해시만 통문에 보내고, 사람이 브라우저에서 허락하면 키 파일에 저장한다.
+        public: true
+      - op: Publish
+        path: "tongctl publish"
+        desc: 메시지 하나를 발행하고 접수를 확인한다.
+        public: true
+      - op: Request
+        path: "tongctl request"
+        desc: 메시지를 발행하고 그 메시지에 대한 답을 상한까지 기다린다.
+        public: true
+      - op: Receive
+        path: "tongctl receive"
+        desc: 이 키 앞으로 쌓인 메시지를 받아 가고 수신을 확인한다.
+        public: true
+      - op: Whoami
+        path: "tongctl whoami"
+        desc: 지금 쓰는 프로필의 키가 누구이고 어떤 주제가 허락됐는지 확인한다.
+        public: true

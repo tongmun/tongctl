@@ -1,0 +1,13 @@
+apiVersion: yongol/v1
+kind: Project
+metadata:
+  name: "tongctl"
+  version: "0.1.0"
+  description: 책상에서 통문(Tongmun)의 https 문으로 메시지를 발행하고 받는다.
+roles: []
+backend:
+  module: "tongctl"
+  controller: opencli
+  tangdown: ko
+frontend:
+  enabled: false
