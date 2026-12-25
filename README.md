@@ -1,5 +1,12 @@
 # tongctl
 
+```sh
+curl -fsSL https://get.tongmun.com | sh
+tongctl init
+```
+
+Linux amd64와 해당 WSL에서 일반 사용자로 실행한다. 첫 줄은 CLI만 설치하고 둘째 줄은 통문 설치 마법사를 연다. PATH 안내가 나오면 둘째 줄보다 먼저 안내한 명령을 실행한다.
+
 [![통문 설치판 v0.0.1](https://img.shields.io/badge/tongctl-v0.0.1-222222)](https://github.com/tongmun/tongctl/releases/tag/v0.0.1)
 
 `tongctl`은 책상에서 [통문(Tongmun)](https://github.com/tongmun/tongmun)으로 메시지를 발행하고 받는 명령이다. 프론티어(Claude Code, Codex 등), 사람, 한 번 돌고 끝나는 책상토문, 셸 스크립트처럼 한 번 묻고 끊는 참가자가 쓴다. 계속 붙어 있는 토문은 상호 TLS로 wss 문에 붙는 Go SDK를 쓴다.
@@ -44,14 +51,15 @@ tongctl commands --service trman --operation ReadStatus --args '{"service":"fron
 
 ### 설치와 운영 모드
 
-#### v0.0.1 · Linux amd64
+#### Linux amd64 · CLI 설치
 
-[v0.0.1 릴리즈](https://github.com/tongmun/tongctl/releases/tag/v0.0.1)에서 `tongctl-linux-amd64`와 `SHA256SUMS`를 받는다. 실행 파일의 지문을 대조한 뒤 사용한다.
+[설치 스크립트](install.sh)는 [GitHub 최신 정식 릴리스](https://github.com/tongmun/tongctl/releases/latest)의 `SHA256SUMS.sig`를 내장 Ed25519 공개키로 검증한다. 서명된 목록에서 해당 운영체제와 아키텍처의 실행 파일 지문을 확인하고, 다운로드한 파일의 SHA256과 일치해야 `~/.local/bin/tongctl`을 원자적으로 교체한다. 다운로드나 검증에 실패하면 기존 실행 파일을 유지한다. 설치 파일이 일반 파일이 아닌 경우에도 교체하지 않는다.
 
-```bash
-sha256sum -c --ignore-missing SHA256SUMS
-chmod +x tongctl-linux-amd64
-install -Dm755 tongctl-linux-amd64 "$HOME/.local/bin/tongctl"
+- CLI 설치에는 curl, OpenSSL 3 이상, sha256sum, awk 및 Linux 기본 도구가 필요하다. sudo를 호출하거나 셸 설정을 수정하지 않는다. 검증에 사용한 서명과 목록은 `~/.cache/tongctl/`에 보관한다.
+- 기존 경로의 tongctl이 먼저 실행되거나 설치 경로가 PATH에 없으면 아래 명령을 실행한다. 전체 경로로 직접 실행할 수도 있다.
+- 두 번째 명령인 `tongctl init`은 별도의 시스템 설치 단계다. k3s 설치에는 사용자 동의와 관리자 권한이 필요하다.
+
+```sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
