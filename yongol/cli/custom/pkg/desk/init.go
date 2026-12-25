@@ -380,24 +380,39 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	if uid != s.uid {
 		return errors.New("설치 대상 클러스터가 변경되어 중단했습니다")
 	}
+	fmt.Fprintln(s.out, "[1/5] 설치 환경 준비 중...")
 	if len(files) > 0 {
 		if err = importImages(ctx, files); err != nil {
 			return err
 		}
 	}
 	if managed {
-		return s.install(ctx, plan, admin, bootstrapID(s.uid, admin, bundle.Digest))
+		return s.install(ctx, plan, admin, bootstrapID(s.uid, admin, bundle.Digest), o.flag("verbose"))
 	}
 	if err = s.roleInputs(ctx, admin); err != nil {
 		return err
 	}
-	return s.install(ctx, plan, admin, "")
+	return s.install(ctx, plan, admin, "", o.flag("verbose"))
 }
-func (s *initSession) install(ctx context.Context, plan []installResource, admin, bootstrap string) error {
+func (s *initSession) install(ctx context.Context, plan []installResource, admin, bootstrap string, verbose bool) error {
 	var ready int
 	var trusted, registered, verified bool
 	var provisioned, pinned bool
+	// 설치 계획은 phase 순으로 정렬된다. 같은 단계의 자원이 여러 개여도 한 번만 알린다.
+	stages := []struct {
+		phase   int
+		message string
+	}{
+		{1, "[2/5] 데이터베이스 구성 중..."},
+		{8, "[3/5] 인증 체계 구성 중..."},
+		{12, "[4/5] 필수 토문 설치 중..."},
+		{13, "[5/5] 서비스 정상 작동 확인 중..."},
+	}
 	for _, r := range plan {
+		for len(stages) > 0 && r.phase >= stages[0].phase {
+			fmt.Fprintln(s.out, stages[0].message)
+			stages = stages[1:]
+		}
 		if bootstrap != "" && !provisioned && r.phase > 0 {
 			if err := s.provision(ctx, admin, bootstrap); err != nil {
 				return err
@@ -428,7 +443,9 @@ func (s *initSession) install(ctx context.Context, plan []installResource, admin
 		case r.kind == "Job" && r.phase == 13:
 			verified = true
 		}
-		fmt.Fprintln(s.out, "확인", r.label())
+		if verbose {
+			fmt.Fprintln(s.out, "확인", r.label())
+		}
 	}
 	// 검증 Job을 기다리는 동안 상태가 바뀐 서비스는 완료로 보지 않는다.
 	for _, r := range plan {

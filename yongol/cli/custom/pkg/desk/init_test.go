@@ -336,3 +336,28 @@ func TestInitConfirmation(t *testing.T) {
 		t.Fatal("설치 승인 직후 대상 변경 검사 실패", err)
 	}
 }
+
+func TestInitProgress(t *testing.T) {
+	k := installKit(t)
+	k.write(t)
+	for _, verbose := range []bool{false, true} {
+		m := &simKube{t: t, items: map[string]obj{}}
+		var out bytes.Buffer
+		d := desk{in: strings.NewReader("y\n"), out: &out}
+		if err := startInstall(t.Context(), d, options{"email": "owner@example.org", "bundle": k.dir, "verbose": verbose}, m.run); err != nil {
+			t.Fatal(err)
+		}
+		text := out.String()
+		last := -1
+		for _, step := range []string{"[1/5]", "[2/5]", "[3/5]", "[4/5]", "[5/5]"} {
+			i := strings.Index(text, step)
+			if i <= last || strings.Count(text, step) != 1 {
+				t.Fatal(step, text)
+			}
+			last = i
+		}
+		if strings.Contains(text, "확인 Namespace/") != verbose || strings.Contains(text, "확인 tongmun/Deployment/") != verbose {
+			t.Fatal(verbose, text)
+		}
+	}
+}
