@@ -5,7 +5,7 @@ https://github.com/tongmun/tongctl
 tongctl의 자체 소스와 문서에는 MIT 라이선스가 적용된다. 전문은 LICENSE에 있다.
 
 이 저장소는 외부 모듈을 소스 트리에 포함하지 않는다. 자체 소스는 Go 표준
-라이브러리와 Tangine만 직접 참조한다. 아래는 생성한 실행 파일의 주요
+라이브러리와 Tangine, TangSecret, coder/websocket만 직접 참조한다. 아래는 생성한 실행 파일의 주요
 의존성이다. 각 프로젝트에는 해당 라이선스가 적용된다.
 
 생성한 실행 파일
@@ -13,6 +13,10 @@ tongctl의 자체 소스와 문서에는 MIT 라이선스가 적용된다. 전�
   https://github.com/tangine/tangine
   https://github.com/tangine/tangstd
   https://github.com/tangine/tangweb
+- TangSecret — MIT
+  https://github.com/tangine/tangsecret
+- coder/websocket — ISC
+  https://github.com/coder/websocket
 - Cobra — Apache-2.0
   https://github.com/spf13/cobra
 - go-yaml — MIT, Apache-2.0

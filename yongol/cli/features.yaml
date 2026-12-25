@@ -1,6 +1,6 @@
 features:
   - id: talk
-    name: 통문의 https 문
+    name: 통문의 https 문과 wss 문
     desc: 책상에서 한 번 묻고 끊는 참가자가 키로 통문에 발행하고, 답을 기다리고, 쌓인 것을 받아 간다.
     ops:
       - op: Login

@@ -1,4 +1,5 @@
-// Package desk는 책상에서 통문의 https 문을 쓰는 명령 tongctl의 일을 한다.
+// Package desk는 책상에서 통문을 쓰는 명령 tongctl의 일을 한다.
+// 로그인, 파일, whoami는 https 문으로, 발행과 받아 가기와 수신 확인은 wss 문으로 한다.
 // 키는 키 파일에서만 읽고 쓴다. 인자, 출력, 오류 문구에 키 값을 내지 않는다.
 package desk
 
@@ -27,8 +28,6 @@ const keyPrefix = "tmk1_"
 const (
 	maxLoginWait = 900
 	maxReplyWait = 600
-	pollWait     = 30 // 통문에 한 번 물을 때 기다려 달라고 청하는 초
-	receiveBatch = 50
 	maxNameLen   = 256
 )
 
@@ -253,12 +252,16 @@ func connect(d desk, o options) (string, profile, *client, error) {
 		return "", p, nil, err
 	}
 	cl, err := newClient(p.Server, p.CAFile, p.Key)
-	return prof, p, cl, err
+	if err != nil {
+		return "", p, nil, err
+	}
+	cl.name = p.Name
+	return prof, p, cl, nil
 }
 
-// compose는 명령의 선택 사항에서 발행할 메시지를 만든다.
-func compose(d desk, o options) (message, error) {
-	m := message{ID: o.str("id"), Topic: o.str("topic"), Subject: o.str("subject"), OccurredAt: d.now().Format(time.RFC3339)}
+// compose는 명령의 선택 사항에서 발행할 메시지를 만든다. 답은 kind와 상관없이 보고다.
+func compose(d desk, o options, kind string) (message, error) {
+	m := message{Kind: kind, ID: o.str("id"), Topic: o.str("topic"), Subject: o.str("subject"), OccurredAt: d.now().Format(time.RFC3339)}
 	if !name(m.Topic) {
 		return m, errors.New("--topic에 주제를 주세요")
 	}
@@ -319,6 +322,17 @@ func compose(d desk, o options) (message, error) {
 			return m, errors.New("--reply-publisher와 --reply-id를 확인하세요")
 		}
 		m.ReplyTo = &replyTo{Publisher: rp, ID: ri}
+		m.Kind = kindReport
+	}
+	// 생략만 전역이다. 빈 값을 주었으면 생략으로 보지 않고 거절한다.
+	if _, given := o["recipient"]; given {
+		m.Recipient = o.str("recipient")
+		if !name(m.Recipient) {
+			return m, errors.New("--recipient에 받을 이름을 주세요. 구독자 모두에게 보내려면 --recipient를 빼세요")
+		}
+		if m.ReplyTo != nil && m.Recipient != m.ReplyTo.Publisher {
+			return m, errors.New("답의 --recipient는 --reply-publisher와 같아야 합니다")
+		}
 	}
 	return m, nil
 }
@@ -328,8 +342,11 @@ func publish(ctx context.Context, d desk, o options) error {
 	if err != nil {
 		return err
 	}
-	m, err := compose(d, o)
+	m, err := compose(d, o, kindReport)
 	if err != nil {
+		return err
+	}
+	if err := cl.attach(ctx, &m, o.str("file")); err != nil {
 		return err
 	}
 	publisher, err := cl.publish(ctx, m)
@@ -348,12 +365,19 @@ func request(ctx context.Context, d desk, o options) error {
 	if wait < 0 || wait > maxReplyWait {
 		return fmt.Errorf("--wait는 0에서 %d 사이여야 합니다", maxReplyWait)
 	}
+	dir, err := fileDir(o)
+	if err != nil {
+		return err
+	}
 	_, _, cl, err := connect(d, o)
 	if err != nil {
 		return err
 	}
-	m, err := compose(d, o)
+	m, err := compose(d, o, kindCommand)
 	if err != nil {
+		return err
+	}
+	if err := cl.attach(ctx, &m, o.str("file")); err != nil {
 		return err
 	}
 	publisher, err := cl.publish(ctx, m)
@@ -361,44 +385,48 @@ func request(ctx context.Context, d desk, o options) error {
 		return err
 	}
 	deadline := d.now().Add(time.Duration(wait) * time.Second)
-	got, err := await(ctx, d, cl, m.ID, 1, deadline)
+	got, err := await(ctx, d, cl, m.ID, deadline)
 	if err != nil {
 		// 접수는 끝났으므로 식별자를 남긴다. 답은 나중에 받아 갈 수 있다.
 		return fmt.Errorf("접수는 했으나 답을 받는 중에 실패했습니다(식별자 %s): %w", m.ID, err)
 	}
-	if len(got) == 0 {
+	if got == nil {
 		if o.flag("json") {
 			return emit(d.out, map[string]any{"status": "accepted", "publisher": publisher, "id": m.ID})
 		}
 		_, err = fmt.Fprintf(d.out, "접수했습니다. 아직 답이 없습니다. 식별자: %s\n나중에 받기: tongctl receive --request-id %s\n", m.ID, m.ID)
 		return err
 	}
+	reply, err := cl.accept(ctx, *got, dir)
+	if err != nil {
+		return fmt.Errorf("접수는 했으나 답의 파일을 받지 못했습니다(식별자 %s). 답은 tongctl receive --request-id로 다시 받으세요: %w", m.ID, err)
+	}
 	if o.flag("json") {
-		err = emit(d.out, map[string]any{"status": "replied", "publisher": publisher, "id": m.ID, "reply": got[0]})
+		err = emit(d.out, map[string]any{"status": "replied", "publisher": publisher, "id": m.ID, "reply": reply})
 	} else {
-		_, err = fmt.Fprintf(d.out, "답을 받았습니다. 식별자: %s\n%s", m.ID, text(got[0]))
+		_, err = fmt.Fprintf(d.out, "답을 받았습니다. 식별자: %s\n%s", m.ID, reply.text())
 	}
 	if err != nil {
 		return err
 	}
-	return cl.ack(ctx, got[0])
+	if err := cl.ack(ctx, *got); err != nil {
+		return err
+	}
+	return lost(reply.FileError != "")
 }
 
-// await는 쌓인 배달을 limit개까지 받는다. 없으면 deadline까지 기다린다.
-func await(ctx context.Context, d desk, cl *client, replyToID string, limit int, deadline time.Time) ([]delivery, error) {
+// await는 쌓인 배달 하나를 받는다. 한 번에 최대 30초를 기다리고 기한이 남으면 다시 묻는다. 끝내 없으면 nil이다.
+func await(ctx context.Context, d desk, cl *client, replyToID string, deadline time.Time) (*delivery, error) {
 	for {
-		left := int(deadline.Sub(d.now()) / time.Second)
-		asked := d.now()
-		got, err := cl.deliveries(ctx, replyToID, limit, max(min(left, pollWait), 0))
-		if err != nil || len(got) > 0 {
+		start := d.now()
+		wait := min(30, max(0, int(deadline.Sub(start)/time.Second)))
+		got, err := cl.pull(ctx, replyToID, wait)
+		if err != nil || got != nil || !start.Before(deadline) || !d.now().Before(deadline) {
 			return got, err
 		}
-		if left <= 0 {
-			return nil, nil
-		}
-		// 통문이 기다리지 않고 바로 답하면 잠깐 쉬었다 다시 묻는다.
-		if d.now().Sub(asked) < time.Second {
-			if err := d.pause(ctx, time.Second); err != nil {
+		// 조기 빈 응답이 반복되어도 연결을 과도하게 만들지 않는다.
+		if pause := min(deadline.Sub(d.now()), time.Second-d.now().Sub(start)); pause > 0 {
+			if err := d.pause(ctx, pause); err != nil {
 				return nil, err
 			}
 		}
@@ -418,6 +446,10 @@ func receive(ctx context.Context, d desk, o options) error {
 	if wait < 0 || wait > maxReplyWait {
 		return fmt.Errorf("--wait는 0에서 %d 사이여야 합니다", maxReplyWait)
 	}
+	dir, err := fileDir(o)
+	if err != nil {
+		return err
+	}
 	if id := o.str("request-id"); id != "" && !name(id) {
 		return errors.New("--request-id를 확인하세요")
 	}
@@ -427,38 +459,44 @@ func receive(ctx context.Context, d desk, o options) error {
 	}
 	deadline := d.now().Add(time.Duration(wait) * time.Second)
 	done := map[replyTo]bool{}
+	missing := false
 	for {
-		got, err := await(ctx, d, cl, o.str("request-id"), receiveBatch, deadline)
+		m, err := await(ctx, d, cl, o.str("request-id"), deadline)
 		if err != nil {
 			return err
 		}
-		fresh := 0
-		for _, m := range got {
-			k := replyTo{m.Publisher, m.ID}
-			if done[k] {
-				continue
-			}
-			fresh++
-			if o.flag("json") {
-				err = emit(d.out, m)
-			} else {
-				_, err = io.WriteString(d.out, text(m))
-			}
-			if err != nil {
-				return err
-			}
-			// 낸 뒤에 확인한다. 확인 전에 끊기면 다음에 같은 메시지를 다시 받는다.
-			if err := cl.ack(ctx, m); err != nil {
-				return err
-			}
-			done[k] = true
+		if m == nil || done[replyTo{m.Publisher, m.ID}] {
+			return lost(missing)
 		}
-		if fresh == 0 {
-			return nil
+		got, err := cl.accept(ctx, *m, dir)
+		if err != nil {
+			return fmt.Errorf("식별자 %s: %w", m.ID, err)
 		}
+		missing = missing || got.FileError != ""
+		if o.flag("json") {
+			err = emit(d.out, got)
+		} else {
+			_, err = io.WriteString(d.out, got.text())
+		}
+		if err != nil {
+			return err
+		}
+		// 낸 뒤에 확인한다. 확인 전에 끊기면 다음에 같은 메시지를 다시 받는다.
+		if err := cl.ack(ctx, *m); err != nil {
+			return err
+		}
+		done[replyTo{m.Publisher, m.ID}] = true
 		// 한 건이라도 받았으면 남은 것은 기다리지 않고 받는다.
 		deadline = d.now()
 	}
+}
+
+// lost는 메시지는 받았으나 파일을 받지 못한 것을 실패로 끝낸다.
+func lost(missing bool) error {
+	if missing {
+		return errors.New("메시지는 받았으나 받지 못한 파일이 있습니다. 없거나 시한이 지났습니다")
+	}
+	return nil
 }
 
 func whoami(ctx context.Context, d desk, o options) error {

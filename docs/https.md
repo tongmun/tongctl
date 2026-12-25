@@ -1,22 +1,23 @@
-# 통문 https 문 규격 · 초안
+# 통문과 tongctl이 주고받는 규격 · 초안
 
-**이 문서는 초안이다. 통문 서버에는 아직 https 문이 없다.** `tongctl` 0.1.0은 이 초안대로 말하고, 가짜 서버로만 시험했다. 서버가 만들어지면 [통문 저장소](https://github.com/tongmun/tongmun)의 README가 원본이 되고 이 문서는 그쪽을 가리키게 바꾼다.
+[통문 서버 명세](https://github.com/tongmun/tongmun)의 두 문을 쓴다. 로그인, 파일, `whoami`는 https로, 메시지는 wss로 주고받는다.
 
-요청과 응답의 정확한 모양은 [openapi.yaml](openapi.yaml)에 있다(OpenAPI 3.1.0, 용골 1.0.2의 `yongl openapi check` 통과). 이 문서는 그 밖의 약속을 적는다.
+https 요청과 응답의 정확한 모양은 [openapi.yaml](openapi.yaml)에 있다(OpenAPI 3.1.0, 용골 1.0.2의 `yongl openapi check` 통과). 이 문서는 그 밖의 약속을 적는다.
 
 ## 문 둘
 
 | 문 | 쓰는 참가자 | 인증 |
 |---|---|---|
-| wss | 계속 붙어 있는 토문 | 상호 TLS(지금 그대로) |
-| https | 한 번 묻고 끊는 참가자. 프론티어, 사람, 한 번 돌고 끝나는 책상토문, 셸 스크립트 | 키(Bearer) |
+| wss `/ws` | 계속 붙어 있는 토문 | 상호 TLS |
+| wss `/ws` | `tongctl`의 발행, 받아 가기, 수신 확인 | 키(Bearer) |
+| https `/v1/` | `tongctl`의 로그인, 파일, `whoami` | 키(Bearer). 로그인은 키 없이 |
 
-통문은 어느 문으로 들어왔든 똑같이 확인하고, 기록하고, 구독자에게 넘긴다. 명령 인터페이스는 따로 없다. 발행이 곧 명령이다. 승인된 주제만 발행·전달한다.
+통문은 어느 문으로 들어왔든 똑같이 확인하고, 기록하고, 구독자에게 넘긴다. 명령 인터페이스는 따로 없다. 명령도 종류가 `command`인 발행이다. 승인된 주제만 발행·전달한다.
 
 ## 주소와 본문
 
-- 주소는 `https://이름[:포트]`다. 평문 http는 없다. 경로는 모두 `/v1/`로 시작한다.
-- 본문은 UTF-8 JSON 객체 하나다. 요청 본문은 1 MiB(1,048,576바이트)까지고, 넘으면 413이다. 큰 내용(파일)을 싣는 길은 없다.
+- 주소는 `https://이름[:포트]`다. 평문 http는 없다. https의 경로는 모두 `/v1/`로 시작한다.
+- 파일 내용을 제외한 본문은 UTF-8 JSON 객체 하나다. 요청 본문은 1 MiB(1,048,576바이트)까지고, 넘으면 413이다. 큰 내용은 [파일 작업](#파일)으로 보낸다.
 - 응답을 다른 주소로 옮기지 않는다(3xx 없음). `tongctl`은 옮겨 가라는 응답을 따라가지 않는다.
 
 ## 키
@@ -52,13 +53,78 @@ Authorization: Bearer tmk1_…
 
 ## 발행, 받아 가기, 답
 
-- `POST /v1/messages`의 필드는 wss 규격의 `publish`와 같다(`id`, `topic`, `occurred_at`, `subject`, `payload`). `publisher`는 보내지 않는다. 키의 이름이 발행자다.
-- **답 표시** `reply_to: {publisher, id}`는 "이 메시지는 저 메시지에 대한 답"이라는 표시다. wss의 `publish`·`delivery`에도 같은 선택 필드로 더한다(통문 쪽 변경, 아직 없음). 통문은 표시만 싣는다. 답도 주제의 구독대로 전달된다. 답을 받으려면 답이 발행되는 주제가 키의 받을 주제에 있어야 한다.
-- `GET /v1/deliveries`는 이 키 앞으로 쌓인, 아직 확인하지 않은 배달을 오래된 것부터 준다. 키는 발급될 때부터 받을 주제를 구독한 것으로 친다. 붙어 있지 않은 동안의 메시지도 쌓인다.
-- 받은 배달은 `POST /v1/deliveries/ack`로 확인한다. 확인 전에 다시 물으면 같은 배달이 다시 나온다. 받는 쪽은 `publisher`와 `id`로 중복을 가린다.
-- 기다리기: `wait`를 주면 통문은 쌓인 것이 생길 때까지 30초 안에서 기다린다. 더 길게 기다리려면 다시 묻는다.
+`tongctl`은 메시지를 https가 아니라 wss로 주고받는다. OpenAPI 초안의 `/v1/messages`, `/v1/deliveries`, `/v1/deliveries/ack`는 쓰지 않는다. wss가 안 되어도 https로 되돌아가지 않는다.
 
-## 거절
+### 붙기
+
+- 주소는 프로필의 서버 주소에서 스킴만 `wss`로, 경로만 `/ws`로 바꾼 것이다. 이름, 포트, CA 검증은 https와 같다.
+- HTTP/1.1로 붙고 `Authorization: Bearer tmk1_…`를 싣는다. `Origin`과 쿠키는 보내지 않고, 옮겨 가라는 응답(3xx)을 따라가지 않는다. 압축과 하위 프로토콜은 청하지 않는다.
+- 연결 하나에서 요청 하나를 보내고 답 하나를 받은 뒤 닫는다. 등록(`register`)은 하지 않는다.
+- 요청과 답은 글(text) 프레임의 UTF-8 JSON 객체 하나이고 각각 1 MiB까지다. 붙기부터 답까지 60초를 넘기지 않는다.
+
+### 프레임
+
+| 요청 | 답 |
+|---|---|
+| `{"type":"publish","version":1,"publisher","id","topic","occurred_at","subject","payload","kind"}`, 선택 `recipient`, `reply_to` | `{"type":"accepted","version":1,"publisher","id"}` |
+| `{"type":"pull","version":1,"limit":1,"wait":0}`, 선택 `reply_to_id` | `{"type":"pulled","version":1,"deliveries":[…]}` |
+| `{"type":"ack","version":1,"publisher","id"}` | `{"type":"acked","version":1,"publisher","id"}` |
+| 모두 | 거절이면 `{"type":"error","version":1,"code"}` |
+
+- `publisher`는 승인된 키의 이름이다. 프로필 이름이 아니다. `ack`의 `publisher`는 받은 메시지의 발행자다.
+- `kind`는 늘 적는다. `publish`는 `report`, `request`는 `command`다. `reply_to`가 있으면 `report`다.
+- `recipient`는 받을 이름 하나다. 생략만 전역을 뜻한다. 빈 값은 보내지 않고 거절하며, `reply_to`가 있으면 그 `publisher`와 같아야 한다.
+- MsgMan은 발행을 `delivery`로 바꾼 크기가 1 MiB에서 목록용 64바이트를 뺀 값 이하여야 접수한다.
+- **답 표시** `reply_to: {publisher, id}`는 "이 메시지는 저 메시지에 대한 답"이라는 표시다. 통문은 답을 요청자에게만 전달한다. 답을 받으려면 답이 발행되는 주제가 키의 받을 주제에 있어야 한다.
+- `pull`은 이 키 앞으로 쌓인, 아직 확인하지 않은 배달 가운데 가장 오래된 하나를 준다. 배달의 모양은 OpenAPI 초안의 `/v1/deliveries`와 같고 `kind`와 `recipient`가 더 있을 수 있다. 없으면 빈 배열이다. `reply_to_id`를 주면 내가 발행한 그 메시지에 대한 답만 준다.
+- 키는 발급될 때부터 받을 주제를 구독한 것으로 친다. 붙어 있지 않은 동안의 메시지도 쌓인다. 확인 전에 다시 물으면 같은 배달이 다시 나온다. 받는 쪽은 `publisher`와 `id`로 중복을 가린다.
+- `wait`는 0~30초다. MsgMan에서 해당 조건의 메시지가 올 때까지 기다리고 기한이 남으면 새로 연결한다.
+
+### 답의 확인
+
+`tongctl`은 답의 종류와 버전을 확인하고 다음을 견준다. 어긋나면 실패로 끝난다.
+
+- `accepted`, `acked`: `publisher`와 `id`가 보낸 것과 같은지
+- `pulled`: 배달이 하나 이하인지, `recipient`가 있으면 내 이름인지, `reply_to_id`를 줬으면 `reply_to`가 내 그 메시지인지
+
+발행을 보낸 뒤 답을 확인하지 못했으면 접수됐는지 알 수 없다. 같은 `id`, `occurred_at`, 내용으로 다시 보내면 한 번만 접수된다.
+
+### 거절
+
+붙기 전의 거절은 HTTP 상태로 온다(끊은 키는 401). 붙은 뒤의 거절은 `error`의 `code`로 온다. `tongctl`은 아는 `code`를 아래 사유로 바꿔 적고, 모르는 `code`와 닫는 사유의 글은 화면에 내지 않는다.
+
+| `code` | `tongctl`이 적는 사유 |
+|---|---|
+| `인증 안 됨` | `unauthorized` |
+| `요청 형식 오류` | `bad_request` |
+| `등록 전 요청` | `not_registered` |
+| `등록 안 된 발행 주제` | `topic_not_registered` |
+| `허용 안 된 발행 주제` | `topic_not_allowed` |
+| `답할 요청 없음` | `reply_not_allowed` |
+| `발행 내용 충돌` | `message_conflict` |
+| `확인할 배달 없음` | `delivery_not_found` |
+| `파일 준비 안 됨` | `file_not_ready` |
+| `전달 불가` | `recipient_not_found` |
+
+## 파일
+
+이 절의 작업은 [서버의 OpenAPI](https://github.com/tongmun/tongmun/blob/main/yongol/cli/api/openapi.yaml)에 있다. 모두 키가 필요하고, 조각과 내용을 뺀 본문은 JSON이다.
+
+| 작업 | 보내는 것 | 답 |
+|---|---|---|
+| `POST /v1/files` | `message_id`, `size`, `sha256`(소문자 16진수) | `file`, `status`(`uploading`), `offset`. 이미 끝맺었으면 `status`가 `ready`, 메시지가 접수됐으면 `sent` |
+| `PUT /v1/files/content?file=…&offset=…` | 그 자리부터의 내용 1바이트~1 MiB. `application/octet-stream`, `Content-Length` 필수 | `file`, 다음 `offset` |
+| `POST /v1/files/complete` | `file` | 성공이면 끝맺었다 |
+| `POST /v1/files/download` | `publisher`, `id`, `file` | `size`, `sha256` |
+| `POST /v1/files/content` | `publisher`, `id`, `file` | 내용 그대로 |
+
+- 참조 `file`은 `tmf1_` + base64url 43자다. 파일은 `message_id`의 메시지에 묶인다. 발행하는 업무 자료의 `file`에 참조를 적는다. 수신할 때는 `file_id`도 인식한다.
+- 끊기면 `POST /v1/files`를 같은 값으로 다시 보내고, 답의 `offset`부터 이어 올린다.
+- 크기의 상한은 통문이 키의 권한으로 판정한다(일반 인증 40 MiB, 고권한 1 GiB). `tongctl`은 1 GiB를 넘는 파일만 스스로 막는다.
+- 받는 쪽은 수신을 확인하기 전에 받고, 크기와 SHA-256을 견준다.
+- `tongctl`은 사유 `file_not_ready`(409), `file_not_found`(404), `file_too_large`(413), `file_quota_exceeded`(429)를 알아본다.
+
+## https의 거절
 
 거절의 본문은 `{"code": "...", "error": "..."}`다. `code`는 기계가 읽는 사유, `error`는 사람이 읽는 설명이다. `tongctl`은 상태와 `code`만 화면에 낸다. `code` 값의 목록은 서버가 만들어질 때 정한다.
 

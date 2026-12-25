@@ -12,13 +12,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 )
 
 // 요청 본문의 상한. 통문의 메시지 상한(1 MiB)과 같다.
 const maxBody = 1 << 20
+
+var errTooLarge = errors.New("내용이 1 MiB를 넘어 보내지 않았습니다")
 
 const userAgent = "tongctl/0.1.0"
 
@@ -33,10 +34,14 @@ type message struct {
 	OccurredAt string          `json:"occurred_at"`
 	Subject    string          `json:"subject"`
 	Payload    json.RawMessage `json:"payload"`
+	Kind       string          `json:"kind"`
+	Recipient  string          `json:"recipient,omitempty"`
 	ReplyTo    *replyTo        `json:"reply_to,omitempty"`
 }
 
 type delivery struct {
+	Kind       string          `json:"kind,omitempty"`
+	Recipient  string          `json:"recipient,omitempty"`
 	Publisher  string          `json:"publisher"`
 	ID         string          `json:"id"`
 	Topic      string          `json:"topic"`
@@ -85,6 +90,14 @@ func (e *apiError) Error() string {
 		429: "요청이 너무 잦습니다",
 		503: "통문의 이 문이 설정되지 않았거나 잠시 쓸 수 없습니다",
 	}[e.Status]
+	switch e.Code {
+	case "file_not_ready":
+		reason = "파일 올리기가 끝나지 않았거나 시한이 지났습니다. 새 식별자로 다시 보내세요"
+	case "file_too_large":
+		reason = "파일이 이 키에 허락된 크기를 넘습니다"
+	case "file_quota_exceeded":
+		reason = "이 이름으로 올려 둔 파일이 너무 많습니다"
+	}
 	if reason == "" {
 		reason = "통문이 요청을 처리하지 못했습니다"
 	}
@@ -98,7 +111,9 @@ func (e *apiError) Error() string {
 type client struct {
 	base *url.URL
 	key  string
-	http *http.Client
+	name string       // 승인된 키의 이름. 발행자로 적는다
+	http *http.Client // 로그인, 파일, whoami
+	wire *http.Client // wss 문에 붙을 때만 쓴다
 }
 
 // serverURL은 통문의 https 주소를 확인한다. 평문 http는 받지 않는다.
@@ -132,62 +147,47 @@ func newClient(server, caFile, key string) (*client, error) {
 		ResponseHeaderTimeout: 60 * time.Second,
 		ForceAttemptHTTP2:     true,
 	}
-	return &client{base: u, key: key, http: &http.Client{
-		Transport: tr,
-		// 키가 다른 주소로 따라가지 않게 한다.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}, nil
+	// WebSocket은 HTTP/1.1로 붙는다. 연결은 요청마다 새로 맺는다.
+	one := &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		TLSClientConfig:     cfg.Clone(),
+		TLSHandshakeTimeout: 10 * time.Second,
+		DisableKeepAlives:   true,
+		Protocols:           new(http.Protocols),
+	}
+	one.Protocols.SetHTTP1(true)
+	// 키가 다른 주소로 따라가지 않게 한다.
+	stay := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &client{base: u, key: key,
+		http: &http.Client{Transport: tr, CheckRedirect: stay},
+		wire: &http.Client{Transport: one, CheckRedirect: stay},
+	}, nil
 }
 
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
-	u := *c.base
-	u.Path = path
-	u.RawQuery = query.Encode()
-	var body io.Reader
+	var data []byte
 	if in != nil {
-		data, err := json.Marshal(in)
-		if err != nil {
+		var err error
+		if data, err = json.Marshal(in); err != nil {
 			return errors.New("요청을 만들지 못했습니다")
 		}
 		if len(data) > maxBody {
-			return errors.New("내용이 1 MiB를 넘어 보내지 않았습니다")
+			return errTooLarge
 		}
-		body = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
+	return c.talk(ctx, method, path, query, "application/json", data, out)
+}
+
+// talk은 본문을 그대로 보내고 JSON 답을 out에 푼다.
+func (c *client) talk(ctx context.Context, method, path string, query url.Values, kind string, data []byte, out any) error {
+	resp, err := c.open(ctx, method, path, query, kind, data)
 	if err != nil {
-		return errors.New("요청을 만들지 못했습니다")
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", userAgent)
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if c.key != "" {
-		req.Header.Set("Authorization", "Bearer "+c.key)
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		// 원인에는 주소와 연결 오류만 있다. 머리말은 들어가지 않는다.
-		return fmt.Errorf("통문에 닿지 못했습니다: %s", cause(err))
+		return err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 2*maxBody+1))
+	data, err = io.ReadAll(io.LimitReader(resp.Body, 2*maxBody+1))
 	if err != nil || len(data) > 2*maxBody {
 		return errors.New("통문의 응답을 읽지 못했습니다")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		e := &apiError{Status: resp.StatusCode}
-		var b struct {
-			Code string `json:"code"`
-		}
-		if json.Unmarshal(data, &b) == nil && len(b.Code) <= 64 && !strings.ContainsAny(b.Code, "\r\n\t ") {
-			e.Code = b.Code
-		}
-		return e
 	}
 	if out != nil && json.Unmarshal(data, out) != nil {
 		return errors.New("통문의 응답 형식이 맞지 않습니다")
@@ -195,9 +195,54 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	return nil
 }
 
+// open은 키를 실어 통문에 청하고 아직 읽지 않은 답을 준다. 거절은 apiError다.
+func (c *client) open(ctx context.Context, method, path string, query url.Values, kind string, data []byte) (*http.Response, error) {
+	u := *c.base
+	u.Path = path
+	u.RawQuery = query.Encode()
+	var body io.Reader
+	if data != nil {
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
+	if err != nil {
+		return nil, errors.New("요청을 만들지 못했습니다")
+	}
+	req.Header.Set("Accept", "application/json, application/octet-stream")
+	req.Header.Set("User-Agent", userAgent)
+	if data != nil {
+		req.Header.Set("Content-Type", kind)
+	}
+	if c.key != "" {
+		req.Header.Set("Authorization", "Bearer "+c.key)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		// 원인에는 주소와 연결 오류만 있다. 머리말은 들어가지 않는다.
+		return nil, fmt.Errorf("통문에 닿지 못했습니다: %s", cause(err))
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+		e := &apiError{Status: resp.StatusCode}
+		var b struct {
+			Code string `json:"code"`
+		}
+		if json.Unmarshal(data, &b) == nil && len(b.Code) <= 64 && !strings.Contains(b.Code, keyPrefix) && !strings.ContainsAny(b.Code, "\r\n\t ") {
+			e.Code = b.Code
+		}
+		return nil, e
+	}
+	return resp, nil
+}
+
 func cause(err error) string {
 	var u *url.Error
-	if errors.As(err, &u) {
+	// 깨진 응답의 오류에는 상대가 보낸 글이 섞인다. 거기에 키가 비쳤으면 옮기지 않는다.
+	if errors.As(err, &u) && !strings.Contains(u.Err.Error(), keyPrefix) {
 		return u.Err.Error()
 	}
 	return "연결 오류"
@@ -205,7 +250,15 @@ func cause(err error) string {
 
 func (c *client) loginStart(ctx context.Context, name string, publish, subscribe []string, keyHash string) (loginStart, error) {
 	var out loginStart
-	err := c.do(ctx, "POST", "/v1/login/requests", nil, map[string]any{
+	// 사람이 적은 이름과 주제를 검사한다. 걸리면 연결도 만들지 않는다.
+	asked, err := json.Marshal(map[string]any{"name": name, "publish": publish, "subscribe": subscribe})
+	if err != nil {
+		return out, errors.New("요청을 만들지 못했습니다")
+	}
+	if err := guard(func() ([]hit, error) { return scanJSON(asked) }); err != nil {
+		return out, err
+	}
+	err = c.do(ctx, "POST", "/v1/login/requests", nil, map[string]any{
 		"name": name, "publish": publish, "subscribe": subscribe, "key_hash": keyHash,
 	}, &out)
 	return out, err
@@ -215,37 +268,6 @@ func (c *client) loginPoll(ctx context.Context, requestID string) (loginState, e
 	var out loginState
 	err := c.do(ctx, "POST", "/v1/login/poll", nil, map[string]string{"request_id": requestID}, &out)
 	return out, err
-}
-
-func (c *client) publish(ctx context.Context, m message) (string, error) {
-	var out struct {
-		Status    string `json:"status"`
-		Publisher string `json:"publisher"`
-		ID        string `json:"id"`
-	}
-	if err := c.do(ctx, "POST", "/v1/messages", nil, m, &out); err != nil {
-		return "", err
-	}
-	if out.Status != "accepted" || out.ID != m.ID {
-		return "", errors.New("통문의 응답 형식이 맞지 않습니다")
-	}
-	return out.Publisher, nil
-}
-
-func (c *client) deliveries(ctx context.Context, replyToID string, limit, wait int) ([]delivery, error) {
-	q := url.Values{"limit": {strconv.Itoa(limit)}, "wait": {strconv.Itoa(wait)}}
-	if replyToID != "" {
-		q.Set("reply_to_id", replyToID)
-	}
-	var out struct {
-		Deliveries []delivery `json:"deliveries"`
-	}
-	err := c.do(ctx, "GET", "/v1/deliveries", q, nil, &out)
-	return out.Deliveries, err
-}
-
-func (c *client) ack(ctx context.Context, d delivery) error {
-	return c.do(ctx, "POST", "/v1/deliveries/ack", nil, map[string]string{"publisher": d.Publisher, "id": d.ID}, nil)
 }
 
 func (c *client) whoami(ctx context.Context) (identity, error) {

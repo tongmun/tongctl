@@ -1,15 +1,10 @@
-# 통문 https 문의 규격 초안.
-# 통문 서버에는 아직 이 문이 없다. tongctl 0.1.0은 이 초안대로 말한다.
-# 서버가 만들어지면 통문 저장소(https://github.com/tongmun/tongmun)의 README가 원본이 된다.
-# 용골(yongol) 1.0.2가 읽는 OpenAPI 3.1.0 범위로 적었다.
+# 과거 HTTPS 명세의 호환 자료. 현재 계약은 docs/https.md와 통문 저장소의 yongol/cli/api/openapi.yaml을 따른다.
 openapi: 3.1.0
 info:
   title: Tongmun https door (draft)
   version: "0.1.0"
   description: |
-    한 번 묻고 끊는 참가자(프론티어, 사람, 한 번 돌고 끝나는 책상토문, 셸 스크립트)가 쓰는 문이다.
-    통문은 이 문으로 들어온 발행도 wss로 들어온 발행과 똑같이 확인하고, 기록하고, 구독자에게 넘긴다.
-    모든 본문은 UTF-8 JSON이다. 요청 본문은 1 MiB(1,048,576바이트)까지다.
+    이전 판의 초안이다. 메시지 전송에는 WSS /ws를 쓴다. 기존 메시지 HTTPS 경로는 503을 반환한다.
 security:
   - bearerAuth: []
 tags:

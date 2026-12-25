@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-// fake는 docs/openapi.yaml 초안대로 답하는 가짜 통문 https 문이다.
+// fake는 가짜 통문이다. 로그인과 whoami는 https로, 메시지는 같은 TLS 주소의 /ws에서 WebSocket으로 답한다(wire_test.go).
 type fake struct {
 	t   *testing.T
 	srv *httptest.Server
@@ -38,6 +38,7 @@ type fake struct {
 	onPoll   func(*fakeLogin)      // 폴링 때마다 부른다
 	onFetch  func(name string)     // 배달 조회 때마다 부른다
 	fetches  int
+	onAsk    func(data []byte) (answer []byte, done bool) // 참이면 답을 대신했다. nil이면 답 없이 닫는다
 }
 
 type fakeKey struct {
@@ -82,6 +83,10 @@ func (f *fake) answer(w http.ResponseWriter, v any) {
 }
 
 func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/ws" {
+		f.socket(w, r)
+		return
+	}
 	body, _ := io.ReadAll(r.Body)
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -128,77 +133,30 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.answer(w, map[string]string{"status": l.status, "name": l.name})
 		return
 	}
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	k := f.keys[hashOf(token)]
-	if !ok || !strings.HasPrefix(token, keyPrefix) || k == nil || k.revoked {
+	k := f.holder(r)
+	if k == nil {
 		f.refuse(w, 401, "unauthorized")
 		return
 	}
 	switch route {
 	case "GET /v1/whoami":
 		f.answer(w, identity{Name: k.name, Publish: k.publish, Subscribe: k.subscribe})
-	case "POST /v1/messages":
-		var m message
-		if json.Unmarshal(body, &m) != nil || m.ID == "" || m.Topic == "" || m.Subject == "" || len(m.Payload) == 0 || m.Payload[0] != '{' {
-			f.refuse(w, 400, "bad_request")
-			return
-		}
-		if _, err := time.Parse(time.RFC3339, m.OccurredAt); err != nil {
-			f.refuse(w, 400, "bad_request")
-			return
-		}
-		if !contains(k.publish, m.Topic) {
-			f.refuse(w, 403, "topic_not_allowed")
-			return
-		}
-		at := replyTo{k.name, m.ID}
-		if old, stored := f.messages[at]; stored {
-			if !reflect.DeepEqual(old, m) {
-				f.refuse(w, 409, "conflict")
-				return
-			}
-		} else {
-			f.messages[at] = m
-			f.order = append(f.order, at)
-			f.deliver(k.name, m)
-		}
-		f.answer(w, map[string]string{"status": "accepted", "publisher": k.name, "id": m.ID})
-	case "GET /v1/deliveries":
-		f.fetches++
-		if f.onFetch != nil {
-			f.onFetch(k.name)
-		}
-		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		if _, err := strconv.Atoi(r.URL.Query().Get("wait")); err != nil || limit < 1 {
-			f.refuse(w, 400, "bad_request")
-			return
-		}
-		want := r.URL.Query().Get("reply_to_id")
-		out := []delivery{}
-		for _, d := range f.queue[k.name] {
-			if want != "" && (d.ReplyTo == nil || d.ReplyTo.Publisher != k.name || d.ReplyTo.ID != want) {
-				continue
-			}
-			if len(out) < limit {
-				out = append(out, d)
-			}
-		}
-		f.answer(w, map[string]any{"deliveries": out})
-	case "POST /v1/deliveries/ack":
-		var in replyTo
-		json.Unmarshal(body, &in)
-		q := f.queue[k.name]
-		for i, d := range q {
-			if d.Publisher == in.Publisher && d.ID == in.ID {
-				f.queue[k.name] = append(q[:i:i], q[i+1:]...)
-				f.answer(w, map[string]string{"status": "acked", "publisher": in.Publisher, "id": in.ID})
-				return
-			}
-		}
-		f.refuse(w, 404, "no_delivery")
+	case "POST /v1/messages", "GET /v1/deliveries", "POST /v1/deliveries/ack":
+		f.t.Error("메시지를 https 문으로 주고받았다")
+		f.refuse(w, 404, "not_found")
 	default:
 		f.refuse(w, 404, "not_found")
 	}
+}
+
+// holder는 요청에 실린 유효한 키다. 잠금을 쥔 채 부른다.
+func (f *fake) holder(r *http.Request) *fakeKey {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	k := f.keys[hashOf(token)]
+	if !ok || !strings.HasPrefix(token, keyPrefix) || k == nil || k.revoked {
+		return nil
+	}
+	return k
 }
 
 func contains(list []string, s string) bool {
@@ -210,11 +168,11 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// deliver는 주제를 받는 키마다 배달을 쌓는다. 잠금을 쥔 채 부른다.
+// deliver는 주제를 받는 키마다 배달을 쌓는다. 수신자를 지정했으면 그 키에만 쌓는다. 잠금을 쥔 채 부른다.
 func (f *fake) deliver(publisher string, m message) {
 	for _, k := range f.keys {
-		if !k.revoked && contains(k.subscribe, m.Topic) {
-			f.queue[k.name] = append(f.queue[k.name], delivery{Publisher: publisher, ID: m.ID, Topic: m.Topic, OccurredAt: m.OccurredAt, Subject: m.Subject, Payload: m.Payload, ReplyTo: m.ReplyTo})
+		if !k.revoked && contains(k.subscribe, m.Topic) && (m.Recipient == "" || m.Recipient == k.name) {
+			f.queue[k.name] = append(f.queue[k.name], delivery{Kind: m.Kind, Recipient: m.Recipient, Publisher: publisher, ID: m.ID, Topic: m.Topic, OccurredAt: m.OccurredAt, Subject: m.Subject, Payload: m.Payload, ReplyTo: m.ReplyTo})
 		}
 	}
 }
@@ -513,58 +471,42 @@ func TestPublishRefusals(t *testing.T) {
 	b := newBench(t)
 	b.login("", "desk", "note", "")
 	key := b.key("default")
-	check := func(label string, err error, want int) {
+	check := func(label string, err error, want string) {
 		t.Helper()
-		var e *apiError
 		if err == nil {
 			t.Fatal(label, "받아들였다")
 		}
-		if want != 0 && (!asAPI(err, &e) || e.Status != want) {
+		if !strings.Contains(err.Error(), want) {
 			t.Fatal(label, err)
 		}
 		if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), keyPrefix) {
 			t.Fatal(label, "오류 문구에 키가 있다")
 		}
 	}
-	check("허락 안 된 주제", publish(context.Background(), b.d, b.opts("topic", "secret", "subject", "s")), 403)
+	check("허락 안 된 주제", publish(context.Background(), b.d, b.opts("topic", "secret", "subject", "s")), "topic_not_allowed")
 	publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s", "id", "same"))
-	check("같은 식별자 다른 내용", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "other", "id", "same")), 409)
+	check("같은 식별자 다른 내용", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "other", "id", "same")), "message_conflict")
 	b.f.mu.Lock()
 	b.f.keys[hashOf(key)].revoked = true
 	b.f.mu.Unlock()
-	check("끊은 키", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s")), 401)
-	check("끊은 키 whoami", whoami(context.Background(), b.d, b.opts()), 401)
-	check("끊은 키 receive", receive(context.Background(), b.d, b.opts("wait", int64(0))), 401)
+	check("끊은 키", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s")), "HTTP 401")
+	check("끊은 키 whoami", whoami(context.Background(), b.d, b.opts()), "HTTP 401")
+	check("끊은 키 receive", receive(context.Background(), b.d, b.opts("wait", int64(0))), "HTTP 401")
 
 	sent := len(b.f.bodies)
-	check("주제 없음", publish(context.Background(), b.d, b.opts("subject", "s")), 0)
-	check("대상 없음", publish(context.Background(), b.d, b.opts("topic", "note")), 0)
-	check("객체 아닌 자료", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s", "payload", `[1]`)), 0)
-	check("깨진 자료", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s", "payload", `{"a":`)), 0)
-	check("답 표시 반쪽", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s", "reply-id", "x")), 0)
-	check("자료 둘", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s", "payload", "{}", "payload-file", "-")), 0)
+	check("주제 없음", publish(context.Background(), b.d, b.opts("subject", "s")), "")
+	check("대상 없음", publish(context.Background(), b.d, b.opts("topic", "note")), "")
+	check("객체 아닌 자료", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s", "payload", `[1]`)), "")
+	check("깨진 자료", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s", "payload", `{"a":`)), "")
+	check("답 표시 반쪽", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s", "reply-id", "x")), "")
+	check("자료 둘", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s", "payload", "{}", "payload-file", "-")), "")
 	big := `{"x":"` + strings.Repeat("a", maxBody) + `"}`
-	check("큰 자료", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s", "payload", big)), 0)
+	check("큰 자료", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s", "payload", big)), "")
 	nearly := `{"x":"` + strings.Repeat("a", maxBody-20) + `"}`
-	check("본문이 넘는 자료", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s", "payload", nearly)), 0)
+	check("본문이 넘는 자료", publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s", "payload", nearly)), "")
 	if len(b.f.bodies) != sent {
 		t.Fatal("거절할 입력을 통문에 보냈다")
 	}
-}
-
-func asAPI(err error, target **apiError) bool {
-	for err != nil {
-		if e, ok := err.(*apiError); ok {
-			*target = e
-			return true
-		}
-		u, ok := err.(interface{ Unwrap() error })
-		if !ok {
-			return false
-		}
-		err = u.Unwrap()
-	}
-	return false
 }
 
 func TestPayloadFromFileAndStdin(t *testing.T) {
@@ -643,6 +585,25 @@ func TestRequestTimesOutThenReplyIsFetchedLater(t *testing.T) {
 	}
 	if q := b.f.queue["desk"]; len(q) != 1 || q[0].ID != "n-1" {
 		t.Fatalf("남은 배달: %+v", q)
+	}
+}
+
+func TestReceivePreservesRouting(t *testing.T) {
+	b := newBench(t)
+	b.login("", "desk", "", "news")
+	b.f.mu.Lock()
+	b.f.from("worker", "n-1", "news", `{"recipient":"payload-only"}`, nil)
+	b.f.queue["desk"][0].Kind = "command"
+	b.f.queue["desk"][0].Recipient = "desk"
+	b.f.from("worker", "n-2", "news", `{}`, nil)
+	b.f.mu.Unlock()
+	if err := receive(context.Background(), b.d, b.opts("wait", int64(0))); err != nil {
+		t.Fatal(err)
+	}
+	got := b.lines()
+	if len(got) != 2 || got[0]["kind"] != "command" || got[0]["recipient"] != "desk" ||
+		got[1]["kind"] != nil || got[1]["recipient"] != nil {
+		t.Fatalf("수신 지정 변경: %v", got)
 	}
 }
 
@@ -771,8 +732,14 @@ func TestKeyDoesNotFollowRedirect(t *testing.T) {
 	p.Server, p.CAFile = mover.URL, ca
 	c.Profiles["default"] = p
 	saveCredentials(b.d.home, c)
-	if err := whoami(context.Background(), b.d, b.opts()); err == nil {
-		t.Fatal("옮겨 가라는 응답을 성공으로 봤다")
+	for name, err := range map[string]error{
+		"whoami":  whoami(context.Background(), b.d, b.opts()),
+		"publish": publish(context.Background(), b.d, b.opts("topic", "note", "subject", "s")),
+		"receive": receive(context.Background(), b.d, b.opts("wait", int64(0))),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "HTTP 307") {
+			t.Fatal(name, "옮겨 가라는 응답을 거절로 보지 않았다", err)
+		}
 	}
 	if leaked {
 		t.Fatal("키가 다른 주소로 따라갔다")
