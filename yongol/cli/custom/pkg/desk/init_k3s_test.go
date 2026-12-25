@@ -146,3 +146,28 @@ func TestInitK3sPinnedCommand(t *testing.T) {
 		t.Fatal("unexpected host command")
 	}
 }
+
+func TestInitK3sResidualDirectory(t *testing.T) {
+	d := t.TempDir()
+	for _, tc := range []struct {
+		out string
+		err error
+		ok  bool
+	}{
+		{"d", nil, true}, {"df", nil, false}, {"dd", nil, false}, {"l", nil, false}, {"", nil, false}, {"d", os.ErrPermission, false},
+	} {
+		if e := checkKubeletDir(d, func() ([]byte, error) { return []byte(tc.out), tc.err }); (e == nil) != tc.ok {
+			t.Fatal(tc.out, e)
+		}
+	}
+	never := func() ([]byte, error) { t.Fatal("unexpected probe"); return nil, nil }
+	if e := checkKubeletDir(d+"/missing", never); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Symlink(d, d+"/link"); e != nil {
+		t.Fatal(e)
+	}
+	if checkKubeletDir(d+"/link", never) == nil {
+		t.Fatal("symlink")
+	}
+}

@@ -44,7 +44,7 @@ func (s *initSession) prepareTarget(ctx context.Context, o options) error {
 		}
 		return freshK3sHost(s.home, os.Lstat)
 	}
-	return s.setupK3s(ctx, fresh, http.DefaultTransport, installerSHA256, validateSudo, runInstaller, fixedK3s(true))
+	return s.setupK3s(ctx, fresh, http.DefaultTransport, installerSHA256, validateSudo, installAfterKubeletCheck, fixedK3s(true))
 }
 
 // 부재가 확인될 때만 진행한다. 접근 오류, 깨진 링크, 부분 설치는 기존 상태로 취급한다.
@@ -55,7 +55,7 @@ func freshK3sHost(home string, stat func(string) (os.FileInfo, error)) error {
 	for _, path := range []string{
 		filepath.Join(home, ".kube", "config"), k3sBinary, "/usr/local/bin/kubectl", "/usr/bin/kubectl", "/usr/bin/k3s",
 		"/usr/local/bin/k3s-uninstall.sh", "/usr/local/bin/k3s-agent-uninstall.sh", "/usr/local/bin/k3s-killall.sh",
-		"/etc/rancher/k3s", "/var/lib/rancher/k3s", "/run/k3s", "/etc/kubernetes", "/var/lib/kubelet",
+		"/etc/rancher/k3s", "/var/lib/rancher/k3s", "/run/k3s", "/etc/kubernetes", "/usr/bin/kubelet", "/usr/local/bin/kubelet", "/etc/systemd/system/kubelet.service", "/usr/lib/systemd/system/kubelet.service",
 		"/etc/systemd/system/k3s.service", "/etc/systemd/system/k3s-agent.service", "/etc/systemd/system/k3s.service.env",
 		"/etc/rancher/rke2", "/var/snap/microk8s",
 	} {
@@ -65,6 +65,37 @@ func freshK3sHost(home string, stat func(string) (os.FileInfo, error)) error {
 	}
 	if info, err := stat("/run/systemd/system"); err != nil || !info.IsDir() {
 		return errors.New("systemd가 실행 중인 Linux 환경에서만 k3s를 설치할 수 있습니다")
+	}
+	return nil
+}
+
+// k3s 제거 후 root 전용 빈 디렉터리만 마운트된 채 남을 수 있다.
+// 설치 동의와 sudo 인증 후 고정 경로만 확인한다. 파일명은 수집하지 않는다.
+func installAfterKubeletCheck(ctx context.Context, script []byte) error {
+	if err := checkKubeletDir("/var/lib/kubelet", func() ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "--", "/usr/bin/find", "-P", "/var/lib/kubelet", "-maxdepth", "1", "-printf", "%y", "!", "-path", "/var/lib/kubelet", "-quit")
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
+		return cmd.Output()
+	}); err != nil {
+		return err
+	}
+	return runInstaller(ctx, script)
+}
+
+func checkKubeletDir(path string, probe func() ([]byte, error)) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !info.IsDir() {
+		return errors.New("kubelet 폴더를 확인할 수 없어 설치를 중단했습니다")
+	}
+	data, err := probe()
+	if err != nil {
+		return errors.New("/var/lib/kubelet의 내부를 확인하지 못했습니다. 기존 데이터를 보존하기 위해 중단했습니다")
+	}
+	if string(data) != "d" {
+		return errors.New("/var/lib/kubelet에 기존 항목이 남아 있습니다. 삭제하지 않고 중단했습니다. sudo ls -la /var/lib/kubelet 로 확인하세요")
 	}
 	return nil
 }
