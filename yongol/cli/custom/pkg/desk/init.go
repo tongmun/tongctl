@@ -251,7 +251,7 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 		return err
 	}
 	if s.choice.mode == "local" {
-		if err = checkLocalWebApps(plan); err != nil {
+		if err = localWebPlan(plan, bundle); err != nil {
 			return err
 		}
 	}

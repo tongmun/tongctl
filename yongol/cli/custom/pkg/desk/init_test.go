@@ -509,3 +509,47 @@ func TestInitLocalWebServices(t *testing.T) {
 		}
 	}
 }
+
+func TestInitLocalInstalledSnapshot(t *testing.T) {
+	b := &initBundle{}
+	for _, name := range initComponents {
+		b.Parts = append(b.Parts, initPart{Name: name, Version: "0.0.1"})
+	}
+	b.Parts[3].Version = "1.2.3"
+	var plan []installResource
+	for _, app := range initialWebApps {
+		plan = append(plan, installResource{ns: app.namespace, name: app.service, kind: "Service", data: obj{"spec": obj{"ports": []any{obj{"port": 8080}}}}})
+	}
+	catalog := installResource{part: "trman", ns: "trman", name: "trman-catalog-example", kind: "ConfigMap", data: obj{"immutable": true, "data": obj{"catalog.json": `{"items":[]}`}}}
+	plan = append(plan, catalog)
+	last := len(plan) - 1
+	if err := localWebPlan(plan, b); err != nil || len(child(plan[last].data, "data")) != 1 {
+		t.Fatal("이전 카탈로그 변경", err)
+	}
+	original := child(catalog.data, "data")
+	original["installed.json"] = `{"items":[]}`
+	if err := localWebPlan(plan, b); err != nil {
+		t.Fatal(err)
+	}
+	fields := child(plan[last].data, "data")
+	if original["installed.json"] != `{"items":[]}` || fields["catalog.json"] != original["catalog.json"] {
+		t.Fatal("원본 또는 설치 후보 변경")
+	}
+	var saved obj
+	if err := json.Unmarshal([]byte(word(fields, "installed.json")), &saved); err != nil {
+		t.Fatal(err)
+	}
+	items := array(saved, "items")
+	if len(items) != 7 {
+		t.Fatal("초기 설치 명부 수량")
+	}
+	for i, v := range items {
+		entry := object(v)
+		if len(entry) != 2 || word(entry, "name") != initComponents[i+3] || word(entry, "version") != b.Parts[i+3].Version {
+			t.Fatal("구성 이름·판 불일치")
+		}
+	}
+	if err := localWebPlan(plan, b); err == nil {
+		t.Fatal("기존 명부 덮어쓰기 허용")
+	}
+}

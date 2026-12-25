@@ -35,6 +35,52 @@ var initialWebApps = []struct{ name, title, service, namespace string }{
 	{"trman", "TRMan", "trman", "trman"},
 }
 
+// 설치가 끝나면 TRMan이 읽을 초기 구성이다. 별도 설치 후보나 실행 상태로 사용하지 않는다.
+func localWebPlan(plan []installResource, bundle *initBundle) error {
+	if err := checkLocalWebApps(plan); err != nil {
+		return err
+	}
+	var catalog *installResource
+	for i := range plan {
+		r := &plan[i]
+		if r.part != "trman" || r.ns != "trman" || r.kind != "ConfigMap" || !strings.HasPrefix(r.name, "trman-catalog-") {
+			continue
+		}
+		fields := child(r.data, "data")
+		empty, ok := fields["installed.json"]
+		if !ok {
+			continue
+		}
+		if catalog != nil || r.data["immutable"] != true || word(fields, "catalog.json") == "" || empty != `{"items":[]}` {
+			return errors.New("TRMan 초기 설치 명부는 불변 카탈로그의 빈 installed.json 한 개여야 합니다")
+		}
+		catalog = r
+	}
+	// 이전 판의 서명된 설치 묶음에는 명부 자리가 없다.
+	if catalog == nil {
+		return nil
+	}
+	var items []obj
+	for _, part := range bundle.Parts {
+		if slices.Contains(initComponents[3:], part.Name) {
+			items = append(items, obj{"name": part.Name, "version": part.Version})
+		}
+	}
+	if len(items) != len(initComponents[3:]) {
+		return errors.New("필수 초기 설치 명부 불일치")
+	}
+	raw, err := json.Marshal(obj{"items": items})
+	if err != nil {
+		return err
+	}
+	// 설치용 사본만 채운다. 서명 원본이나 등록 후보 catalog.json은 건드리지 않는다.
+	fields := maps.Clone(child(catalog.data, "data"))
+	fields["installed.json"] = string(raw)
+	catalog.data = maps.Clone(catalog.data)
+	catalog.data["data"] = fields
+	return nil
+}
+
 func checkLocalWebApps(plan []installResource) error {
 	services := map[string]obj{}
 	for _, r := range plan {
