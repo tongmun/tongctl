@@ -3,6 +3,10 @@ features:
     name: 통문의 https 문과 wss 문
     desc: 책상에서 한 번 묻고 끊는 참가자가 키로 통문에 발행하고, 답을 기다리고, 쌓인 것을 받아 간다.
     ops:
+      - op: Init
+        path: "tongctl init"
+        desc: 현재 클러스터를 확인하고 승인을 받아 필수 구성만 비공개로 설치하고 검증한다.
+        public: true
       - op: Login
         path: "tongctl login"
         desc: 키를 만들어 해시만 통문에 보내고, 사람이 브라우저에서 허락하면 키 파일에 저장한다.

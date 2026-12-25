@@ -5,6 +5,16 @@ global:
     - {name: profile, type: string, default: "", alternativeSources: [{type: $ENV, property: TONGMUN_PROFILE}], summary: "키 파일에서 쓸 프로필 이름. 비우면 default"}
     - {name: json, type: boolean, default: false, summary: "결과를 JSON으로 출력한다"}
 commands:
+  "tongctl init":
+    kind: action
+    summary: 현재 Kubernetes 클러스터에 비공개 통문 필수 구성을 준비한다.
+    description: |
+      설치 묶음과 현재 컨텍스트를 검토한 뒤 표준 입력에서 변경을 승인한다.
+      인증서와 데이터를 보존하며, 중단되면 같은 묶음으로 다시 실행한다.
+    flags:
+      - {name: bundle, type: string, default: "", summary: "오프라인 설치 묶음의 디렉터리. 생략하면 묻는다"}
+      - {name: admin, type: string, default: "", summary: "최초 관리자 이메일. 생략하면 묻는다"}
+    x-tangdown: Init
   "tongctl login":
     kind: action
     summary: 통문에 키 발급을 청하고, 사람이 브라우저에서 허락하면 키를 키 파일에 저장한다.

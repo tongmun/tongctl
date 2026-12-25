@@ -95,6 +95,9 @@ func run(c tm.Context, b tm.Backing, do func(context.Context, desk, options) err
 	return do(tm.GoContext(c), d, options(req))
 }
 
+// Init은 설치 계획을 검토하고 승인 뒤에만 필수 구성을 만든다.
+func Init(c tm.Context, b tm.Backing) error { return run(c, b, initialize) }
+
 // Login은 키를 만들어 해시만 통문에 보내고, 사람이 브라우저에서 허락하면 키 파일에 저장한다.
 func Login(c tm.Context, b tm.Backing) error { return run(c, b, login) }
 
@@ -531,6 +534,7 @@ func whoami(ctx context.Context, d desk, o options) error {
 
 // Funcs는 Tangdown 업무가 부르는 함수다.
 var Funcs = tm.Registry{
+	"Init":    {Fn: Init, Usage: "in: {request: object}\nout: {}\n"},
 	"Login":   {Fn: Login, Usage: "in: {request: object}\nout: {}\n"},
 	"Publish": {Fn: Publish, Usage: "in: {request: object}\nout: {}\n"},
 	"Request": {Fn: Request, Usage: "in: {request: object}\nout: {}\n"},

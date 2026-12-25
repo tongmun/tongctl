@@ -1,0 +1,219 @@
+package desk
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func installKit(t *testing.T) *bundleKit {
+	t.Helper()
+	k := newBundleKit(t)
+	for _, part := range initComponents {
+		var items []string
+		add := func(v obj) {
+			data, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			items = append(items, string(data))
+		}
+		if part != "trust" {
+			add(obj{"kind": "Namespace", "apiVersion": "v1", "metadata": obj{"name": part}})
+		}
+		workload := func(kind, ns, name string) {
+			c := obj{"name": name, "image": bundleTestImage(part), "imagePullPolicy": "Never", "securityContext": obj{"runAsNonRoot": true, "allowPrivilegeEscalation": false}, "resources": obj{"requests": obj{"cpu": "1m", "memory": "4Mi"}, "limits": obj{"cpu": "100m", "memory": "32Mi"}}}
+			spec := obj{"template": obj{"spec": obj{"containers": []any{c}}}}
+			if kind != "Job" {
+				spec["replicas"] = 1
+				c["readinessProbe"] = obj{"tcpSocket": obj{"port": 8443}}
+			}
+			add(obj{"kind": kind, "apiVersion": resourceKinds[kind], "metadata": obj{"name": name, "namespace": ns}, "spec": spec})
+		}
+		switch part {
+		case "postgres":
+			workload("StatefulSet", part, part)
+		case "trust":
+			workload("Job", "tongmun", "trust-bootstrap")
+			workload("Job", "tongmun", "verify-bootstrap")
+		case "cert-manager":
+			for _, name := range []string{"cert-manager", "cert-manager-webhook", "cert-manager-cainjector"} {
+				workload("Deployment", part, name)
+			}
+		default:
+			if part == "msgman" {
+				workload("Job", part, "sql-bootstrap")
+			}
+			workload("Deployment", part, appName(part))
+		}
+		k.files[part] = bundleTestList(items...)
+	}
+	return k
+}
+
+type simKube struct {
+	t       *testing.T
+	items   map[string]obj
+	created []string
+	stop    string
+	blocked bool
+	calls   int
+}
+
+func (m *simKube) run(ctx context.Context, data []byte, args ...string) ([]byte, error) {
+	m.t.Helper()
+	if args[0] == "config" {
+		return []byte("test"), nil
+	}
+	if args[0] != "--context" || args[1] != "test" {
+		m.t.Fatal("wrong cluster")
+	}
+	args = args[3:]
+	switch args[0] {
+	case "version":
+		return []byte("{\"serverVersion\":{\"gitVersion\":\"v1.34.0+k3s1\"}}"), nil
+	case "get":
+		if args[2] == "kube-system" {
+			return []byte("uid-123"), nil
+		}
+		if args[1] == "secret" {
+			if !slices.Contains(args, "name") {
+				m.t.Fatal("secret values requested")
+			}
+			return []byte("secret/preserved"), nil
+		}
+		item := m.items[args[1]+"/"+args[2]]
+		if item == nil {
+			return nil, nil
+		}
+		return json.Marshal(item)
+	case "create":
+		m.calls++
+		v, err := bundleJSON(data)
+		if err != nil {
+			m.t.Fatal(err)
+		}
+		item := object(v)
+		kind := strings.ToLower(word(item, "kind"))
+		name := word(child(item, "metadata"), "name")
+		if name == m.stop {
+			return nil, errors.New("synthetic interruption")
+		}
+		key := kind + "/" + name
+		if m.items[key] != nil {
+			m.t.Fatal("existing resource overwritten", key)
+		}
+		if kind == "job" && name == "trust-bootstrap" && !bytes.Contains(data, []byte("owner@example.org")) {
+			m.t.Fatal("missing admin")
+		}
+		m.created = append(m.created, key)
+		child(item, "metadata")["generation"] = 1
+		condition := "Complete"
+		if strings.HasPrefix(name, "verify-bootstrap-") && m.blocked {
+			condition = "Failed"
+		}
+		item["status"] = obj{"observedGeneration": 1, "replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "conditions": []any{obj{"type": condition, "status": "True"}}}
+		m.items[key] = item
+		return nil, nil
+	default:
+		m.t.Fatal("unexpected invocation", args[0])
+	}
+	return nil, nil
+}
+func runInstall(t *testing.T, k *bundleKit, m *simKube, admin, response string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	d := desk{in: strings.NewReader(response), out: &out, pause: func(context.Context, time.Duration) error { return errors.New("not ready") }}
+	err := startInstall(t.Context(), d, options{"bundle": k.dir, "admin": admin}, m.run)
+	return out.String(), err
+}
+func TestInitApprovalResumeAndFreshEvidence(t *testing.T) {
+	k := installKit(t)
+	k.write(t)
+	b, err := readBundle(k.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &simKube{t: t, items: map[string]obj{}}
+	admin := "owner@example.org"
+	approve := "uid-123\n설치 " + b.Digest + "\n"
+	for _, s := range []string{"", "no\n", "uid-123\nno\n"} {
+		if _, err := runInstall(t, k, m, admin, s); err == nil || m.calls != 0 {
+			t.Fatal("no consent", err)
+		}
+	}
+	m.stop = "msgman"
+	if _, err := runInstall(t, k, m, admin, approve); err == nil || !strings.Contains(err.Error(), "msgman") {
+		t.Fatal("interruption", err)
+	}
+	m.stop = ""
+	m.blocked = true
+	if out, err := runInstall(t, k, m, admin, approve); err == nil || strings.Contains(out, "마쳤습니다") {
+		t.Fatal("no proof", err)
+	}
+	m.blocked = false
+	if out, err := runInstall(t, k, m, admin, approve); err != nil || !strings.Contains(out, "마쳤습니다") {
+		t.Fatal("resume", err)
+	}
+	n := len(m.created)
+	if _, err := runInstall(t, k, m, admin, approve); err != nil || len(m.created) != n+1 || !strings.Contains(m.created[n], "verify-bootstrap-") {
+		t.Fatal("idempotency", err)
+	}
+	if _, err := runInstall(t, k, m, "new@example.org", approve); err == nil || len(m.created) != n+1 {
+		t.Fatal("administrator change", err)
+	}
+}
+func TestInitNoHostChanges(t *testing.T) {
+	for _, input := range []string{"", "k3s 검토\n"} {
+		var output bytes.Buffer
+		if err := startInstall(t.Context(), desk{in: strings.NewReader(input), out: &output}, nil, nil); err == nil || !strings.Contains(output.String(), "k3s") {
+			t.Fatal(err)
+		}
+	}
+}
+func TestInitRejectsIncompleteOrExposed(t *testing.T) {
+	for i, modify := range []func(*bundleKit){
+		func(k *bundleKit) {
+			k.files["msgman"] = strings.ReplaceAll(k.files["msgman"], "\"replicas\":1", "\"replicas\":2")
+		},
+		func(k *bundleKit) {
+			k.files["frontman"] = strings.Replace(k.files["frontman"], "\"containers\":", "\"hostNetwork\":true,\"containers\":", 1)
+		},
+		func(k *bundleKit) {
+			k.files["auditman"] = strings.Replace(k.files["auditman"], "readinessProbe", "noProbe", 1)
+		},
+		func(k *bundleKit) {
+			k.files["trust"] = strings.Replace(k.files["trust"], "verify-bootstrap", "other", 1)
+		},
+		func(k *bundleKit) {
+			k.files["gateman"] = strings.Replace(k.files["gateman"], "\"Namespace\"", "\"Secret\"", 1)
+		},
+	} {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			k := installKit(t)
+			modify(k)
+			k.write(t)
+			b, err := readBundle(k.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = initPlan(b, "owner@example.org"); err == nil {
+				t.Fatal("bad plan")
+			}
+		})
+	}
+}
+func TestInitPreservesCertificate(t *testing.T) {
+	m := &simKube{t: t, items: map[string]obj{}}
+	s := initSession{run: m.run, current: "test", uid: "uid-123"}
+	r := installResource{kind: "Certificate", name: "tls", ns: "tongmun", data: obj{"spec": obj{"secretName": "preserved"}}}
+	if err := s.ensure(t.Context(), r); err == nil || m.calls != 0 {
+		t.Fatal(err)
+	}
+}
