@@ -82,7 +82,7 @@ func TestInitImageCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := imageImportCommand(ctx, f)
-	if strings.Join(cmd.Args, " ") != "/usr/bin/sudo -n -- /usr/local/bin/k3s ctr -n k8s.io images import --digests -" || cmd.Stdin != f || strings.Join(cmd.Env, " ") != "PATH=/usr/local/bin:/usr/bin:/bin LANG=C" {
+	if strings.Join(cmd.Args, " ") != "/usr/bin/sudo -n -- /usr/local/bin/k3s ctr -n k8s.io images import --local -" || cmd.Stdin != f || strings.Join(cmd.Env, " ") != "PATH=/usr/local/bin:/usr/bin:/bin LANG=C" {
 		t.Fatal("unsafe command")
 	}
 	f.Close()

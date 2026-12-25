@@ -258,9 +258,10 @@ func (d imageDescriptor) blob() string {
 	return "blobs/sha256/" + strings.TrimPrefix(d.Digest, "sha256:")
 }
 
+// 서명된 묶음은 모든 manifest에 완전한 이름이 있다. 임시 index의 digest 별칭을 만들지 않는다.
 func imageImportCommand(ctx context.Context, f *os.File) *exec.Cmd {
 	path, _, env := k3sInvocation(true)
-	cmd := exec.CommandContext(ctx, path, "-n", "--", k3sBinary, "ctr", "-n", "k8s.io", "images", "import", "--digests", "-")
+	cmd := exec.CommandContext(ctx, path, "-n", "--", k3sBinary, "ctr", "-n", "k8s.io", "images", "import", "--local", "-")
 	cmd.Stdin = f
 	cmd.Env = env
 	return cmd
