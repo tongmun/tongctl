@@ -204,7 +204,8 @@ func TestInitApprovalResumeAndFreshEvidence(t *testing.T) {
 	}
 	m.stop = ""
 	m.blocked = true
-	if out, err := runInstall(t, k, m, admin, approve); err == nil || strings.Contains(out, "마쳤습니다") {
+	if out, err := runInstall(t, k, m, admin, approve); err == nil || strings.Contains(out, "마쳤습니다") ||
+		!strings.Contains(err.Error(), "새 검증 Job") || !strings.Contains(err.Error(), "get job verify-bootstrap-") {
 		t.Fatal("no proof", err)
 	}
 	m.blocked = false
@@ -225,6 +226,56 @@ func TestInitApprovalResumeAndFreshEvidence(t *testing.T) {
 	}
 	if _, err := runInstall(t, k, m, "new@example.org", approve); err == nil || len(m.created) != n+1 {
 		t.Fatal("administrator change", err)
+	}
+}
+
+func TestInitFailedBootstrapGuidance(t *testing.T) {
+	k := installKit(t)
+	k.write(t)
+	for _, tc := range []struct{ ns, name, condition, reason, want string }{
+		{"msgman", "sql-bootstrap", "Failed", "BackoffLimitExceeded", "파드 재시도 한도"},
+		{"tongmun", "trust-bootstrap", "FailureTarget", "DeadlineExceeded", "실행 제한 시간"},
+		{"tongmun", "trust-bootstrap", "Failed", "sensitive-reason", "Kubernetes가 작업 실패"},
+	} {
+		t.Run(tc.name+"/"+tc.condition, func(t *testing.T) {
+			m := &simKube{t: t, items: map[string]obj{}}
+			const admin = "owner@example.org"
+			if _, err := runInstall(t, k, m, admin, "\n"); err != nil {
+				t.Fatal(err)
+			}
+			n := m.calls
+			job := m.items["job/"+tc.name]
+			job["status"] = obj{"conditions": []any{obj{"type": tc.condition, "status": "True", "reason": tc.reason, "message": "sensitive-message"}}}
+			out, err := runInstall(t, k, m, admin, "\n")
+			if err == nil || m.calls != n {
+				t.Fatal("failed Job must stop installation without replacement", err)
+			}
+			for _, want := range []string{tc.ns + "/Job/" + tc.name, tc.want, "다시 실행되지 않습니다", "--context='test' -n " + tc.ns + " get job " + tc.name, "get pods -l job-name=" + tc.name, "exitCode"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("missing %s in %v", want, err)
+				}
+			}
+			for _, bad := range []string{"sensitive-", "원인을 해결하고 같은 묶음으로 다시 실행하세요", " logs ", " describe ", " delete "} {
+				if strings.Contains(out+err.Error(), bad) {
+					t.Fatalf("unsafe diagnostic %q", bad)
+				}
+			}
+			// 실패한 파드 수만으로는 Job의 최종 실패를 확정할 수 없다.
+			job["status"] = obj{"failed": 1, "conditions": []any{obj{"type": "Failed", "status": "False"}}}
+			if _, err = runInstall(t, k, m, admin, "\n"); err == nil || !strings.Contains(err.Error(), "완료 대기") || strings.Contains(err.Error(), "다시 실행되지 않습니다") {
+				t.Fatal("pending Job status", err)
+			}
+		})
+	}
+}
+
+func TestInitLocalJobChecks(t *testing.T) {
+	s := initSession{localServer: true, authenticate: validateSudo, current: "team's cluster"}
+	r := installResource{ns: "msgman", name: "sql-bootstrap", kind: "Job"}
+	commands := s.jobChecks(r)
+	want := "sudo " + k3sBinary + " kubectl --kubeconfig=" + k3sConfig + ` --context='team'"'"'s cluster' -n msgman get `
+	if strings.Count(commands, want) != 2 {
+		t.Fatal(commands)
 	}
 }
 func TestInitNoHostChanges(t *testing.T) {

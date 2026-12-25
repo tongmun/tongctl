@@ -24,6 +24,8 @@ commands:
       오프라인에서는 기존 kubectl 컨텍스트와 직접 지정한 묶음을 사용한다.
       tongctl init admin@example.org --bundle ./bundle
 
+      초기화 Job(trust-bootstrap, sql-bootstrap)이 실패한 채 남으면 재실행으로 복구되지 않는다.
+      오류에 표시된 Job과 파드 상태를 먼저 확인한다. 검증 Job(verify-bootstrap)은 재실행 시 새로 만든다.
       설치 후 운영 모드는 tongctl mode로 확인한다.
     args:
       - {name: email, type: string, required: false, summary: "최초 관리자로 사용할 Google 계정 이메일"}

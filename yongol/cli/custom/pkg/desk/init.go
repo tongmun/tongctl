@@ -428,6 +428,9 @@ func (s *initSession) install(ctx context.Context, plan []installResource, admin
 			}
 		}
 		if err := s.ensure(ctx, r); err != nil {
+			if r.kind == "Job" {
+				return fmt.Errorf("%s 미완료: %w\n%s", r.label(), err, s.jobChecks(r))
+			}
 			return fmt.Errorf("%s 미완료: %w. 원인을 해결하고 같은 묶음으로 다시 실행하세요", r.label(), err)
 		}
 		switch {
@@ -583,6 +586,49 @@ func workloadReady(got obj) bool {
 	return generation != nil && st["observedGeneration"] == generation && st["replicas"] == json.Number("1") && st["readyReplicas"] == json.Number("1") && st["updatedReplicas"] == json.Number("1")
 }
 
+// 상태 메시지나 임의의 reason은 비밀을 포함할 수 있어 알려진 분류만 설명한다.
+func jobFailure(r installResource, st obj) error {
+	for _, condition := range array(st, "conditions") {
+		c := object(condition)
+		kind := word(c, "type")
+		if word(c, "status") != "True" || kind != "Failed" && kind != "FailureTarget" {
+			continue
+		}
+		reason := "Kubernetes가 작업 실패를 판정했습니다"
+		switch word(c, "reason") {
+		case "BackoffLimitExceeded":
+			reason = "파드 재시도 한도를 초과했습니다 (BackoffLimitExceeded)"
+		case "DeadlineExceeded":
+			reason = "작업 실행 제한 시간을 넘겼습니다 (DeadlineExceeded)"
+		case "PodFailurePolicy":
+			reason = "파드 실패 정책에 따라 중단되었습니다 (PodFailurePolicy)"
+		}
+		if r.phase == 13 {
+			return fmt.Errorf("%s. 원인을 해결한 뒤 같은 묶음과 관리자로 tongctl init을 다시 실행하면 새 검증 Job을 만듭니다. 만료된 검증 권한은 자동 연장되지 않습니다", reason)
+		}
+		return fmt.Errorf("%s. 실패한 초기화 Job이 남아 있어 같은 묶음으로 tongctl init을 다시 실행해도 이 Job은 다시 실행되지 않습니다. 기존 신뢰 자료와 데이터를 보존하고 운영자와 복구 계획을 확인하세요", reason)
+	}
+	return nil
+}
+
+// 승인한 컨텍스트의 Job과 파드 상태만 표시한다. 로그·환경변수·Secret은 출력하지 않는다.
+func (s *initSession) jobChecks(r installResource) string {
+	cmd := "kubectl"
+	if s.localServer {
+		cmd = k3sBinary + " kubectl --kubeconfig=" + k3sConfig
+		if s.authenticate != nil {
+			cmd = "sudo " + cmd
+		}
+	} else if _, err := exec.LookPath("kubectl"); err != nil {
+		cmd = "k3s kubectl"
+	}
+	if strings.IndexFunc(s.current, func(c rune) bool { return !unicode.IsPrint(c) }) >= 0 {
+		return "설치 대상 컨텍스트 이름을 확인한 뒤 해당 Job과 파드의 상태를 확인하세요."
+	}
+	cmd += " --context='" + strings.ReplaceAll(s.current, "'", `'"'"'`) + "' -n " + r.ns
+	return fmt.Sprintf("Job과 파드 상태 확인\n%s get job %s\n%s get pods -l job-name=%s -o 'custom-columns=NAME:.metadata.name,PHASE:.status.phase,EXIT:.status.containerStatuses[*].state.terminated.exitCode'", cmd, r.name, cmd, r.name)
+}
+
 func (s *initSession) wait(parent context.Context, r installResource) error {
 	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 	defer cancel()
@@ -598,6 +644,11 @@ func (s *initSession) wait(parent context.Context, r installResource) error {
 			return err
 		}
 		st := child(got, "status")
+		if r.kind == "Job" {
+			if err := jobFailure(r, st); err != nil {
+				return err
+			}
+		}
 		switch r.kind {
 		case "Deployment", "StatefulSet":
 			if workloadReady(got) {
@@ -611,7 +662,7 @@ func (s *initSession) wait(parent context.Context, r installResource) error {
 					continue
 				}
 				if word(c, "type") == "Failed" {
-					return errors.New("작업이 실패했습니다. 운영자가 해당 Job과 신뢰·등록·감사 준비 상태를 확인하세요")
+					return errors.New("자원의 준비 상태가 실패로 표시되었습니다")
 				}
 				if word(c, "type") == want {
 					return nil
@@ -619,6 +670,9 @@ func (s *initSession) wait(parent context.Context, r installResource) error {
 			}
 		}
 		if err := s.pause(ctx, 2*time.Second); err != nil {
+			if r.kind == "Job" {
+				return errors.New("Job 완료 대기가 중단되어 성공 여부를 확인하지 못했습니다. 상태를 먼저 확인하세요")
+			}
 			return errors.New("준비 증거를 기다리다 중단됨. 이미지, 인증서, Secret 참조, 권한 및 readiness를 확인하세요")
 		}
 	}

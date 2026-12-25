@@ -136,7 +136,7 @@ tongctl init admin@example.org --bundle ./bundle
 - 각 저장소의 `release.json.sig`는 `release.json` 원문에 대한 Ed25519 서명이다. 내장 공개키(Base64)는 `g4T+VMPAswk1F76+EPqjL3GkkegEE/XfFLz7vsbv5vo=`이다. 의존 조건은 `=0.0.1` 또는 하한 포함·상한 제외 범위로 기술하고 Tangdown으로 호환성을 판단한다.
 - 각 설치판의 `init.json`과 `image.tar`를 확인한다. 통문 서버 판은 PostgreSQL·최초 신뢰 구성·cert-manager 명세도 제공한다. 로컬 k3s에서는 사용자 캐시에 이미지 묶음을 받아 검사하고, 설치 승인 후 containerd에 가져온다. cert-manager 이미지는 Quay에서 받는다. Google OAuth 설정과 실사용자 로그인은 별도다.
 - 초기 설치는 기존 자원을 자동 교체하지 않는다. 설치 후 TRMan 관리 대상의 갱신은 관리자의 별도 승인이 필요하다.
-- 공용 PostgreSQL, cert-manager, 최초 신뢰와 관리자 등록 뒤 MsgMan 1개, RoleMan, 통문, TRMan, FrontMan, GateMan, AuditMan 일곱 개를 준비한다. 외부 공개나 선택 토문 설치, 수동 연결은 하지 않는다. 기존 관리자와 인증서, 데이터는 교체하지 않는다. 중단 시 같은 묶음과 같은 관리자로 재실행한다.
+- 공용 PostgreSQL, cert-manager, 최초 신뢰와 관리자 등록 뒤 MsgMan 1개, RoleMan, 통문, TRMan, FrontMan, GateMan, AuditMan 일곱 개를 준비한다. 외부 공개나 선택 토문 설치, 수동 연결은 하지 않는다. 기존 관리자와 인증서, 데이터는 교체하지 않는다. 중단 시 아래 재실행 조건을 확인한다.
 - 배포 묶음 루트의 `init.json`은 숫자 `version` 1과 객체 `components`를 가진다. 키는 `postgres`, `cert-manager`, `trust`, `msgman`, `roleman`, `tongmun`, `trman`, `frontman`, `gateman`, `auditman`이다. 각 항목의 `version`은 1.2.3 형태이고, `sha256`은 해당 파일 바이트의 소문자 16진수 64자이며, `images`는 파일에서 사용하는 모든 이미지의 레지스트리 포함 다이제스트 참조 배열이다. 태그는 허용하지 않는다. 루트 지문은 배포 담당자가 별도로 전달한 신뢰 가능한 값과 대조한다.
 - 각 `<키>/k8s/init.json`은 미리 검토하고 오프라인에서 렌더링한 Kubernetes JSON이다. 최상위 항목은 `apiVersion: v1`, `kind: List`, `items`뿐이다. 인덱스 64 KiB, 구성별 8 MiB 이내이며 심볼릭 링크·중복 키·리소스 중복·외부 명세·임의 실행 명령을 허용하지 않는다. Secret 원문을 묶음에 넣지 않는다.
 - 클러스터에는 Kubernetes 1.30 이상, NetworkPolicy가 작동하는 CNI, 동적 PVC 공급자, 공개 이미지에 대한 읽기 접근 또는 같은 다이제스트로 미리 적재한 이미지가 필요하다. 묶음에 고정한 cert-manager 릴리즈의 지원 범위도 확인한다. 로컬 `--bundle`은 명세 다운로드를 생략한다. 완전 오프라인이면 모든 노드에 이미지도 준비한다.
@@ -152,7 +152,15 @@ tongctl init admin@example.org --bundle ./bundle
 3. SQL 등록 이후 7개 서비스를 준비하고 매번 새 검증 Job으로 GateMan 경유 로그인 비활성 응답과 미인증 요청 차단, MsgMan·AuditMan 지정 명령 왕복 및 감사 상태 기록을 확인한다. 마지막에 각 서비스의 준비 상태를 다시 확인한다. 사전 준비 성공은 실제 관리자 인증이나 실사용 감사 완료를 뜻하지 않는다.
 4. Google 클라이언트 등록과 실제 MFA, 운영 감사 센서 및 외부 공개는 별도 절차다. 비공개 초기 설치판은 Google 자격을 발급하지 않으며 로그인을 닫아 둔다. 실제 관리자 접근과 실감사 증거가 필요한 검증 모드는 별도로 유지한다.
 
-재실행 시 같은 클러스터·관리자·묶음을 사용한다. 이전 신뢰 자료를 덮어쓰지 않는다. 초기 Secret 일부만 남은 경우, 기존 최초 등록 Job이 실패한 경우, 위임 인증서가 달라진 경우에는 중단한다. 기존 데이터를 보존하고 원인과 복구 계획을 확인한다. 이전 수동 묶음은 여전히 운영자가 준비한 RoleMan DB·TLS, 관리자 입력, 작업 명세를 선행 확인하며 자동 생성을 수행하지 않는다.
+재실행 시 같은 클러스터·관리자·묶음을 사용한다. Job 오류에는 해당 네임스페이스와 이름, Job 상태와 파드 종료 코드를 확인하는 조회 명령이 표시된다. 비밀이 포함될 수 있는 로그와 상태 메시지는 출력하지 않는다.
+
+| 중단 지점 | 재실행 판단 |
+|---|---|
+| `tongmun/Job/trust-bootstrap` 또는 `msgman/Job/sql-bootstrap` 실패 확정 | 기존 Job의 이름이 고정돼 있어 같은 묶음으로 다시 시도해도 실패한 Job을 교체하거나 재실행하지 않는다. 기존 데이터와 신뢰 자료를 보존하고 운영자와 복구 계획을 확인한다. |
+| `tongmun/Job/verify-bootstrap-…` 실패 | 원인을 해결한 뒤 재실행하면 새 이름의 검증 Job이 생성된다. 검증 권한이 만료되었다면 별도 승인이 필요하다. |
+| Job 대기 중단 | 파드 실패 횟수만으로 Job의 최종 실패를 판단하지 않는다. 완료 여부를 먼저 확인한다. 완료된 고정 이름의 Job은 재실행 시 그대로 사용한다. |
+
+초기 Secret 일부만 남은 경우와 위임 인증서가 달라진 경우에도 중단한다. 이전 수동 묶음은 여전히 운영자가 준비한 RoleMan DB·TLS, 관리자 입력, 작업 명세를 선행 확인하며 자동 생성을 수행하지 않는다.
 
 ### 키 받기
 
