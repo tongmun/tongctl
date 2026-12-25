@@ -1,0 +1,166 @@
+package desk
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"os/exec"
+	"runtime"
+	"time"
+)
+
+const webLoginPath = "/api/tongmun/login"
+
+var errRemotePending = errors.New("관리자 전용 HTTPS 연결을 확인할 수 없습니다")
+
+func (s *initSession) confirmRemoteLogin(ctx context.Context, c modeChoice) error {
+	if c.mode != "remote" || !wizardDomain(c.domain) || c.admin == "" || c.admin == wizardLocalAdmin {
+		return errors.New("고급 설치의 관리자와 도메인을 확인하세요")
+	}
+	cl, err := newClient("https://"+c.domain, "", "")
+	if err != nil {
+		return err
+	}
+	defer cl.http.CloseIdleConnections()
+	cl.http.Timeout = 15 * time.Second
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	return s.verifyBrowser(ctx, cl, c.admin, openLoginBrowser)
+}
+
+func (s *initSession) verifyBrowser(ctx context.Context, cl *client, admin string, open func(context.Context, string) bool) error {
+	// 배포 직후의 DNS 전파·원본 준비 지연만 재시도한다. 인증 없는 성공은 즉시 거절한다.
+	for delay := time.Second; ; delay *= 2 {
+		err := checkAnonymousWeb(ctx, cl)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, errRemotePending) || delay > 16*time.Second || s.pause(ctx, delay) != nil {
+			return err
+		}
+	}
+	start := s.now().UTC().Truncate(time.Second)
+	var raw [32]byte
+	binary.BigEndian.PutUint64(raw[:], uint64(start.Unix()))
+	rand.Read(raw[8:])
+	nonce := hex.EncodeToString(raw[:])
+	proof := fmt.Sprintf("%x", sha256.Sum256([]byte("tongctl.setup.v1\n"+nonce+"\n"+cl.base.Host+"\n"+admin)))
+	address := cl.base.String() + webLoginPath + "#setup=" + nonce
+	if !open(ctx, address) {
+		fmt.Fprintln(s.out, "브라우저에서 다음 주소를 여세요. 설치 확인용 주소는 공유하지 마세요.")
+		fmt.Fprintln(s.out, address)
+	}
+	fmt.Fprintln(s.out, "최초 관리자 Google 계정으로 로그인하고 인증 앱의 2단계 인증을 완료하세요. FrontMan 홈 응답을 최대 10분간 기다립니다.")
+	for ctx.Err() == nil && s.now().Before(start.Add(10*time.Minute)) {
+		logs, err := s.call(ctx, nil, "logs", "deployment/tongmun", "--namespace=tongmun", "--container=tongmun", "--since-time="+start.Format(time.RFC3339), "--tail=250", "--limit-bytes=65536")
+		if err != nil {
+			return errors.New("통문 설치 확인 기록 조회 실패. 관리자 화면과 로그 조회 권한을 확인하세요. 일반 공개를 보류합니다")
+		}
+		if setupReady(logs, proof, start, s.now()) {
+			if err := checkAnonymousWeb(ctx, cl); err != nil {
+				return err
+			}
+			fmt.Fprintln(s.out, "관리자 Google 로그인, 2단계 인증과 FrontMan 홈 화면·API 응답을 확인했습니다.")
+			return nil
+		}
+		if s.pause(ctx, 3*time.Second) != nil {
+			break
+		}
+	}
+	return errors.New("관리자 로그인과 FrontMan 홈 응답을 확인하지 못했습니다. 일반 공개를 보류합니다")
+}
+
+// 통문이 새 관리자 세션에서 루트와 홈 API를 모두 확인한 경우만 기록한다.
+// 사용자·쿠키·인증 키·설치 확인값 원문은 기록에도 CLI 응답에도 남기지 않는다.
+func setupReady(logs []byte, proof string, start, now time.Time) bool {
+	for line := range bytes.Lines(logs) {
+		if !bytes.Contains(line, []byte("tongmun.setup.ready")) {
+			continue
+		}
+		var event struct {
+			Time              time.Time
+			Msg, Proof, Level string
+		}
+		if json.Unmarshal(line, &event) == nil && event.Level == "INFO" && event.Msg == "tongmun.setup.ready" &&
+			event.Proof == proof && !event.Time.Before(start) && !event.Time.After(now) {
+			return true
+		}
+	}
+	return false
+}
+
+// 인증 전에는 홈페이지와 API가 닫혀 있고 로그인 화면만 열려 있어야 한다.
+// WAF나 원본 연결 오류가 반환한 거절 페이지는 로그인 성공의 근거가 아니다.
+func checkAnonymousWeb(ctx context.Context, cl *client) error {
+	for _, path := range []string{"/", "/api/front/home", webLoginPath} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, cl.base.String()+path, nil)
+		if err != nil {
+			return errors.New("관리자 확인용 주소를 만들지 못했습니다")
+		}
+		req.Header.Set("Cache-Control", "no-cache")
+		resp, err := cl.http.Do(req)
+		if err != nil {
+			return errRemotePending
+		}
+		valid := anonymousResponse(resp, path, cl.base.String())
+		resp.Body.Close()
+		if resp.StatusCode >= 500 {
+			return errRemotePending
+		}
+		if !valid {
+			return errors.New("로그인 전 통문의 접근 제한 또는 로그인 화면 확인 실패 (" + path + "). 일반 공개를 중단합니다")
+		}
+	}
+	return nil
+}
+
+func anonymousResponse(resp *http.Response, path, site string) bool {
+	switch path {
+	case "/":
+		loc := resp.Header.Values("Location")
+		return resp.StatusCode == http.StatusSeeOther && len(loc) == 1 && (loc[0] == webLoginPath || loc[0] == site+webLoginPath)
+	case "/api/front/home":
+		return resp.StatusCode == http.StatusUnauthorized
+	case webLoginPath:
+		kind, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		if resp.StatusCode != http.StatusOK || err != nil || kind != "text/html" {
+			return false
+		}
+		// 로그인 화면은 로고와 QR 구현을 내장한다.
+		const limit = 4 << 20
+		data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		return err == nil && len(data) <= limit && bytes.Contains(data, []byte("id=\"web-login\"")) &&
+			bytes.Contains(data, []byte("/v1/login/start"))
+	}
+	return false
+}
+
+// 주소를 명령 문자열에 합치지 않고 운영체제의 URL 처리기에 한 인자로 넘긴다.
+func openLoginBrowser(ctx context.Context, address string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	var cmd *exec.Cmd
+	switch {
+	case runtime.GOOS == "windows":
+		cmd = exec.CommandContext(ctx, "rundll32.exe", "url.dll,FileProtocolHandler", address)
+	case runtime.GOOS == "linux" && (os.Getenv("WSL_DISTRO_NAME") != "" || os.Getenv("WSL_INTEROP") != ""):
+		cmd = exec.CommandContext(ctx, "/mnt/c/Windows/System32/rundll32.exe", "url.dll,FileProtocolHandler", address)
+	case runtime.GOOS == "darwin":
+		cmd = exec.CommandContext(ctx, "/usr/bin/open", address)
+	case runtime.GOOS == "linux" && (os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""):
+		cmd = exec.CommandContext(ctx, "xdg-open", address)
+	default:
+		return false
+	}
+	return cmd.Run() == nil
+}
