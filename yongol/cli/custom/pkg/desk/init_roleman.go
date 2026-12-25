@@ -42,7 +42,6 @@ func validateRoutes(data obj, local bool) error {
 		if local && service == "trman" {
 			required = maps.Clone(required)
 			required["GET /trman/"] = "RegistryPage"
-			required["GET /api/trman/commands/status"] = "ReadStatus"
 		}
 		for path, id := range required {
 			if ops[path] != id {

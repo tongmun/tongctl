@@ -467,20 +467,16 @@ func TestInitLocalRegistryRoutes(t *testing.T) {
 	if err := json.Unmarshal([]byte(word(data, "trman.json")), &tr); err != nil {
 		t.Fatal(err)
 	}
-	for _, entry := range []obj{
-		{"method": "GET", "path": "/trman/", "operation_id": "RegistryPage"},
-		{"method": "GET", "path": "/api/trman/commands/status", "operation_id": "ReadStatus"},
-	} {
-		if _, err := managedInputs(plan, true); err == nil {
-			t.Fatal("로컬 현황판 경로 누락 허용")
-		}
-		tr["operations"] = append(array(tr, "operations"), entry)
-		b, err := json.Marshal(tr)
-		if err != nil {
-			t.Fatal(err)
-		}
-		data["trman.json"] = string(b)
+	if _, err := managedInputs(plan, true); err == nil {
+		t.Fatal("로컬 현황판 경로 누락 허용")
 	}
+	// 명령 전용 ReadStatus 경로가 없어도 웹 현황판을 열 수 있다.
+	tr["operations"] = append(array(tr, "operations"), obj{"method": "GET", "path": "/trman/", "operation_id": "RegistryPage"})
+	b, err := json.Marshal(tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data["trman.json"] = string(b)
 	if managed, err := managedInputs(plan, true); err != nil || !managed {
 		t.Fatal("로컬 현황판 경로 확인 실패", err)
 	}
