@@ -45,22 +45,16 @@ tongctl commands --service trman --operation ReadStatus --args '{"service":"fron
 
 #### v0.0.1 · Linux amd64
 
-[릴리즈](https://github.com/tongmun/tongctl/releases/tag/v0.0.1)에서 `tongctl-linux-amd64`, `tongmun-images-linux-amd64.tar`, `SHA256SUMS`를 같은 디렉터리에 받는다. 이번 판은 통문 이미지 11개를 OCI 묶음으로 제공한다. k3s가 설치된 단일 노드에서 먼저 가져온다. 여러 노드라면 각 노드에 이미지를 준비한다. cert-manager 이미지는 Quay에서 받는다.
+[v0.0.1 릴리즈](https://github.com/tongmun/tongctl/releases/tag/v0.0.1)에서 `tongctl-linux-amd64`와 `SHA256SUMS`를 받는다. 실행 파일의 지문을 대조한 뒤 사용한다.
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS
-```
-
-실행 파일과 이미지 묶음 두 개 모두 검증에 성공했을 때 진행한다.
-
-```bash
 chmod +x tongctl-linux-amd64
-sudo k3s ctr -n k8s.io images import --digests tongmun-images-linux-amd64.tar
-./tongctl-linux-amd64 init
+install -Dm755 tongctl-linux-amd64 "$HOME/.local/bin/tongctl"
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
-설치 명세는 자동으로 받는다. 최초 관리자 이메일 등록 후 Google OAuth 설정은 별도로 필요하다. 이 판은 실제 신규 클러스터에서 전체 설치 검증을 마치지 않았다.
-
+안정화 기간에는 v0.0.1을 다시 발행한다. 태그가 같아도 배포 파일은 달라질 수 있다. 서명은 발행자를, SHA-256은 파일의 일치 여부를 확인한다. 같은 판의 과거 파일과 최신 파일의 발행 순서는 이 두 값만으로 판단할 수 없다.
 
 새 Linux 또는 systemd가 동작하는 WSL에서 공식 배포판 `tongctl`을 준비하고 다음 두 명령을 같은 터미널에서 실행한다. 이메일은 실제 최초 관리자 주소로 바꾼다. 기존 클러스터가 있으면 첫 줄을 건너뛴다.
 
@@ -70,8 +64,8 @@ tongctl init admin@example.org
 ```
 
 1. 이메일을 생략하면 최초 관리자 Google 계정부터 묻는다. 대상이 하나면 자동으로 선택한다. 두 대상이 있거나 구분이 어려울 때만 `1`(로컬 k3s) 또는 `2`(현재 컨텍스트)로 고른다. Enter는 다시 묻고 `q`는 취소한다. 도구가 없다면 설치 안내 후 중단한다. 기존 클러스터의 접속이 실패하면 재설치하기 전에 권한과 서버 상태를 확인한다.
-2. Linux의 `로컬 k3s`는 `/usr/local/bin/k3s kubectl`과 `/etc/rancher/k3s/k3s.yaml`만 사용한다. 기존 kubeconfig나 사용자 환경의 접속 설정을 사용하지 않고 관리자 파일을 복사하지 않는다. 읽기 권한이 없으면 설치 묶음 검증 후 `sudo -v`로 인증하고 위 명령만 `sudo -n`으로 실행한다. 비밀번호는 sudo가 터미널에서 직접 받는다. tongctl은 일반 사용자로 실행한다.
-3. `현재 컨텍스트`는 기존 kubectl 설정의 표준 Kubernetes 또는 k3s를 사용한다. 공식 묶음의 판과 SHA-256은 실행 파일에 고정돼 있다. 실행 파일에 두 값이 없으면 자동 설치는 중단된다.
+2. Linux의 `로컬 k3s`는 `/usr/local/bin/k3s kubectl`과 `/etc/rancher/k3s/k3s.yaml`만 사용한다. 기존 kubeconfig나 사용자 환경의 접속 설정을 사용하지 않고 관리자 파일을 복사하지 않는다. 읽기 권한이 없으면 설치 묶음 검증 후 `sudo -v`로 인증하고 고정된 k3s의 kubectl과 승인한 이미지 가져오기만 `sudo -n`으로 실행한다. 비밀번호는 sudo가 터미널에서 직접 받는다. tongctl은 일반 사용자로 실행한다.
+3. `현재 컨텍스트`는 기존 kubectl 설정의 표준 Kubernetes 또는 k3s를 사용한다. 이 경우 로컬 이미지를 자동으로 가져오지 않는다. 설치할 노드에 이미지를 먼저 준비한다.
 4. Gmail 또는 Google Workspace에서 로그인할 수 있는 이메일을 사용한다. 실제 계정 소유는 Google 로그인에서 확인한다. 대상 UID와 묶음 지문, 설치 명세를 확인하고 화면의 승인 절차를 따른다. 최초 관리자 지정은 기존 권한을 바꾸지 않는다.
 
 로컬 묶음을 쓰려면 현재 kubectl 컨텍스트를 확인하고 다음처럼 경로를 직접 지정한다. 이때 공식 묶음을 내려받지 않는다.
@@ -82,8 +76,10 @@ tongctl init admin@example.org --bundle ./bundle
 
 메시지 프로필과 설치 권한은 별개다. 실제 배포판 이미지와 최초 신뢰 자료가 준비되지 않은 환경은 설치를 마칠 수 없다.
 
-- 공식 묶음은 `https://github.com/tongmun/tongctl/releases/download/v<판>/`의 `init.json`과 `<키>-init.json` 10개다. 검토한 배포판 빌드에서 `-ldflags`의 `-X tongctl/pkg/desk.releaseBundleVersion=<판>`과 `-X tongctl/pkg/desk.releaseBundleDigest=<루트 SHA256>`으로 값을 고정한다. 판은 v 접두사를 제외한다. 개발용 기본 빌드에는 고정값이 없으며 공식 자산의 실제 게시 여부는 별도 확인이 필요하다.
-- 루트 지문이 일치한 뒤에만 하위 파일을 내려받는다. 파일별 제한을 적용해 메모리에서 검증하며 GitHub의 release-assets.githubusercontent.com으로 가는 HTTPS 302 한 번만 허용한다. 실패하면 임의의 다른 판이나 서버를 사용하지 않는다.
+- 설치할 때마다 GitHub에서 tongmun, msgman, roleman, trman, frontman, gateman, auditman의 정식 릴리즈를 조회한다. 안정화 중에는 v0.0.1만 사용하고 초안과 사전 공개판은 제외한다. REST API 사용량 제한이나 누락된 서명으로 검증에 실패하면 설치를 중단한다.
+- 각 저장소의 `release.json.sig`는 `release.json` 원문에 대한 Ed25519 서명이다. 내장 공개키(Base64)는 `g4T+VMPAswk1F76+EPqjL3GkkegEE/XfFLz7vsbv5vo=`이다. 의존 조건은 `=0.0.1` 또는 하한 포함·상한 제외 범위로 기술하고 Tangdown으로 호환성을 판단한다.
+- 각 설치판의 `init.json`과 `image.tar`를 확인한다. 통문 서버 판은 PostgreSQL·최초 신뢰 구성·cert-manager 명세도 제공한다. 로컬 k3s에서는 사용자 캐시에 이미지 묶음을 받아 검사하고, 설치 승인 후 containerd에 가져온다. cert-manager 이미지는 Quay에서 받는다. Google OAuth 설정과 실사용자 로그인은 별도다.
+- 초기 설치는 기존 자원을 자동 교체하지 않는다. 설치 후 TRMan 관리 대상의 갱신은 관리자의 별도 승인이 필요하다.
 - 공용 PostgreSQL, cert-manager, 최초 신뢰와 관리자 등록 뒤 MsgMan 1개, RoleMan, 통문, TRMan, FrontMan, GateMan, AuditMan 일곱 개를 준비한다. 외부 공개나 선택 토문 설치, 수동 연결은 하지 않는다. 기존 관리자와 인증서, 데이터는 교체하지 않는다. 중단 시 같은 묶음과 같은 관리자로 재실행한다.
 - 배포 묶음 루트의 `init.json`은 숫자 `version` 1과 객체 `components`를 가진다. 키는 `postgres`, `cert-manager`, `trust`, `msgman`, `roleman`, `tongmun`, `trman`, `frontman`, `gateman`, `auditman`이다. 각 항목의 `version`은 1.2.3 형태이고, `sha256`은 해당 파일 바이트의 소문자 16진수 64자이며, `images`는 파일에서 사용하는 모든 이미지의 레지스트리 포함 다이제스트 참조 배열이다. 태그는 허용하지 않는다. 루트 지문은 배포 담당자가 별도로 전달한 신뢰 가능한 값과 대조한다.
 - 각 `<키>/k8s/init.json`은 미리 검토하고 오프라인에서 렌더링한 Kubernetes JSON이다. 최상위 항목은 `apiVersion: v1`, `kind: List`, `items`뿐이다. 인덱스 64 KiB, 구성별 8 MiB 이내이며 심볼릭 링크·중복 키·리소스 중복·외부 명세·임의 실행 명령을 허용하지 않는다. Secret 원문을 묶음에 넣지 않는다.

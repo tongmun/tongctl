@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-// 배포 빌드에서만 -X로 고정한다. 플래그, 환경 변수나 서버 응답으로 대체하지 않는다.
-var releaseBundleVersion, releaseBundleDigest string
-
 var errReleasePin = errors.New("이 빌드에는 공식 설치 묶음의 판과 SHA-256이 없습니다. 공식 배포판을 사용하거나 --bundle로 검증된 로컬 묶음을 지정하세요")
 
 type officialBundle struct {
@@ -71,4 +68,9 @@ func (b officialBundle) download(ctx context.Context) (*initBundle, error) {
 		}
 		return data, nil
 	}, b.digest)
+}
+
+func (b officialBundle) resolve(ctx context.Context) (*initBundle, []imageAsset, error) {
+	bundle, err := b.download(ctx)
+	return bundle, nil, err
 }

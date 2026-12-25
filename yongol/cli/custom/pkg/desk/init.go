@@ -88,7 +88,7 @@ func initialize(ctx context.Context, d desk, o options) error {
 		}
 	}
 	s.onlyTarget = detectTarget(ctx)
-	return s.automatic(ctx, o, officialBundle{version: releaseBundleVersion, digest: releaseBundleDigest}, k3sAccess, localKube)
+	return s.automatic(ctx, o, newCatalog(), k3sAccess, localKube)
 }
 func (s *initSession) ask(prompt string) (string, error) {
 	if _, err := fmt.Fprint(s.out, prompt+"\n> "); err != nil {
@@ -195,10 +195,10 @@ func startInstall(ctx context.Context, d desk, o options, run kubeRun) error {
 		return errors.New("init은 현재 kubectl 컨텍스트와 대화형 승인만 사용합니다. --json 및 --profile을 빼세요")
 	}
 	s := &initSession{desk: d, reader: bufio.NewScanner(d.in), run: run}
-	return s.prepareInstall(ctx, o, officialBundle{})
+	return s.prepareInstall(ctx, o, nil)
 }
 
-func (s *initSession) prepareInstall(ctx context.Context, o options, source officialBundle) error {
+func (s *initSession) prepareInstall(ctx context.Context, o options, source installSource) error {
 	run := s.run
 	if run == nil {
 		return s.proposeK3s(o)
@@ -208,14 +208,14 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source offi
 	}
 	admin := s.admin
 	var bundle *initBundle
+	var archives []imageAsset
+	var files []string
 	var err error
 	if _, local := o["bundle"]; local {
 		bundle, err = readBundle(o.str("bundle"))
 	} else {
-		if _, err = fmt.Fprintf(s.out, "공식 설치 묶음 %s%s\n고정 SHA256 %s\n", source.baseURL(), bundleRoot, source.digest); err != nil {
-			return err
-		}
-		bundle, err = source.download(ctx)
+		fmt.Fprintln(s.out, "GitHub에서 필수 구성요소의 서명과 호환 버전을 확인합니다.")
+		bundle, archives, err = source.resolve(ctx)
 	}
 	if err != nil {
 		return err
@@ -227,6 +227,13 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source offi
 	managed, err := managedInputs(plan)
 	if err != nil {
 		return err
+	}
+	if len(archives) > 0 && s.localServer {
+		fmt.Fprintln(s.out, "공식 이미지 다운로드 및 무결성 검사 중…")
+		files, err = fetchImages(ctx, archives)
+		if err != nil {
+			return err
+		}
 	}
 	if s.authenticate != nil {
 		fmt.Fprintln(s.out, "설치 묶음 검증 완료. 로컬 k3s에 접근하려면 관리자 권한이 필요합니다.")
@@ -302,6 +309,11 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source offi
 	if _, err = io.WriteString(s.out, out.String()); err != nil {
 		return err
 	}
+	if len(files) > 0 {
+		fmt.Fprintf(s.out, "승인하면 로컬 k3s에 검증한 OCI 묶음 %d개를 가져옵니다.\n", len(files))
+	} else if len(archives) > 0 {
+		fmt.Fprintln(s.out, "현재 컨텍스트를 선택했습니다. 각 노드에 위 이미지가 준비되어 있어야 합니다.")
+	}
 	answer, err := s.ask("대상 확인을 위해 위 클러스터 UID를 입력하세요")
 	if err != nil || answer != s.uid {
 		return errors.New("클러스터 선택 미확인. 변경하지 않았습니다")
@@ -309,6 +321,11 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source offi
 	answer, err = s.ask("독립적으로 확인한 묶음 지문과 변경 내용을 승인하면 '설치 <SHA256 전체>'를 입력하세요")
 	if err != nil || answer != "설치 "+bundle.Digest {
 		return errors.New("변경 미승인. 설치하지 않았습니다")
+	}
+	if len(files) > 0 {
+		if err = importImages(ctx, files); err != nil {
+			return err
+		}
 	}
 	if managed {
 		return s.install(ctx, plan, admin, bootstrapID(s.uid, admin, bundle.Digest))

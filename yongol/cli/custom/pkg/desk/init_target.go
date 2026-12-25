@@ -52,7 +52,7 @@ func detectTarget(ctx context.Context) string {
 	return ""
 }
 
-func (s *initSession) automatic(ctx context.Context, o options, source officialBundle, access func() (bool, error), current func() (kubeRun, error)) error {
+func (s *initSession) automatic(ctx context.Context, o options, source installSource, access func() (bool, error), current func() (kubeRun, error)) error {
 	if o.flag("json") || o.str("profile") != "" {
 		return errors.New("init은 대화형 승인이 필요합니다. --json 및 --profile을 빼세요")
 	}
@@ -94,9 +94,6 @@ func (s *initSession) automatic(ctx context.Context, o options, source officialB
 		if err != nil {
 			return err
 		}
-		if !source.valid() {
-			return errReleasePin
-		}
 		s.localServer = true
 		if privileged {
 			s.authenticate = validateSudo
@@ -104,9 +101,6 @@ func (s *initSession) automatic(ctx context.Context, o options, source officialB
 		s.run = fixedK3s(privileged)
 	default:
 		return errors.New("설치 대상을 선택하지 않았습니다")
-	}
-	if !source.valid() {
-		return errReleasePin
 	}
 	return s.prepareInstall(ctx, o, source)
 }
