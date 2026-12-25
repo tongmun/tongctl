@@ -246,9 +246,14 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	if err != nil {
 		return err
 	}
-	managed, err := managedInputs(plan)
+	managed, err := managedInputs(plan, s.choice.mode == "local")
 	if err != nil {
 		return err
+	}
+	if s.choice.mode == "local" {
+		if err = checkLocalWebApps(plan); err != nil {
+			return err
+		}
 	}
 	if len(archives) > 0 && s.localServer {
 		fmt.Fprintln(s.out, "공식 이미지 다운로드 및 무결성 검사 중…")
@@ -349,6 +354,7 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	fmt.Fprintf(&out, "설치 대상    %s %q (%s)\n", target, s.current, v)
 	if s.choice.mode == "local" {
 		fmt.Fprintf(&out, "로컬 접속    http://localhost:%d/ (로그인 생략)\n", s.choice.port)
+		fmt.Fprintln(&out, "로컬 권한    최초 관리자는 TRMan 현황판과 상태를 조회할 수 있습니다. 설치·변경 권한은 부여하지 않습니다.")
 	} else {
 		fmt.Fprintf(&out, "최초 관리자  %s\n", admin)
 	}

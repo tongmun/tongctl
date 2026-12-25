@@ -19,13 +19,45 @@ import (
 type initMaterial map[string]map[string][]byte
 
 // 완성된 묶음만 자동 준비한다. 기존 수동 묶음의 사전 조건은 바꾸지 않는다.
-func managedInputs(plan []installResource) (bool, error) {
+func managedInputs(plan []installResource, local bool) (bool, error) {
 	for _, r := range plan {
 		if r.label() == "tongmun/ConfigMap/tongmun-roleman-routes" {
-			return true, validateRoutes(child(r.data, "data"))
+			return true, validateRoutes(child(r.data, "data"), local)
 		}
 	}
 	return false, nil
+}
+
+// 로컬 설치 검증과 통문 서비스 등록에 같은 웹 진입점 목록을 쓴다.
+var initialWebApps = []struct{ name, title, service, namespace string }{
+	{"front", "FrontMan", "frontman", "frontman"},
+	{"roleman", "RoleMan", "roleman-web", "roleman"},
+	{"trman", "TRMan", "trman", "trman"},
+}
+
+func checkLocalWebApps(plan []installResource) error {
+	services := map[string]obj{}
+	for _, r := range plan {
+		if r.kind == "Service" {
+			services[r.ns+"/"+r.name] = child(r.data, "spec")
+		}
+	}
+	for _, app := range initialWebApps {
+		key := app.namespace + "/" + app.service
+		spec := services[key]
+		found := false
+		for _, v := range array(spec, "ports") {
+			port := object(v)
+			protocol := word(port, "protocol")
+			if fmt.Sprint(port["port"]) == "8080" && (protocol == "" || protocol == "TCP") {
+				found = true
+			}
+		}
+		if !found {
+			return fmt.Errorf("로컬 %s 화면에 필요한 Service %s TCP 8080을 확인하세요", app.title, key)
+		}
+	}
+	return nil
 }
 
 func makeInputs(admin string) (initMaterial, error) {
@@ -68,8 +100,8 @@ func makeInputs(admin string) (initMaterial, error) {
 	keys["msgman/msgman-admins"] = map[string][]byte{"emails": []byte(admin)}
 	keys["tongmun/tongmun-login"] = map[string][]byte{"TONGMUN_OIDC_REDIRECT_URL": []byte("https://bootstrap.tongmun.invalid/v1/login"), "TONGMUN_OIDC_ALLOWED_EMAILS": []byte(admin)}
 	var apps []obj
-	for _, a := range [][4]string{{"front", "FrontMan", "MAN", "frontman.frontman.svc:8080"}, {"roleman", "RoleMan", "MAN", "roleman-web.roleman.svc:8080"}, {"trman", "TRMan", "MAN", "trman.trman.svc:8080"}} {
-		apps = append(apps, obj{"name": a[0], "title": a[1], "group": a[2], "origin": "http://" + a[3], "emails": []string{admin}})
+	for _, a := range initialWebApps {
+		apps = append(apps, obj{"name": a.name, "title": a.title, "group": "MAN", "origin": "http://" + a.service + "." + a.namespace + ".svc:8080", "emails": []string{admin}})
 	}
 	services, err := json.Marshal(apps)
 	if err != nil {

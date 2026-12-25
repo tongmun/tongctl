@@ -450,3 +450,62 @@ func TestInitProgress(t *testing.T) {
 		}
 	}
 }
+
+func TestInitLocalRegistryRoutes(t *testing.T) {
+	k := &simKube{t: t}
+	raw, err := k.run(t.Context(), nil, "--context", "test", "--request-timeout=10s", "get", "configmap", "tongmun-roleman-routes")
+	var cm obj
+	if err != nil || json.Unmarshal(raw, &cm) != nil {
+		t.Fatal("route map")
+	}
+	plan := []installResource{{kind: "ConfigMap", ns: "tongmun", name: "tongmun-roleman-routes", data: cm}}
+	if managed, err := managedInputs(plan, false); err != nil || !managed {
+		t.Fatal("고급 설치의 기존 경로가 거절됨", err)
+	}
+	data := child(cm, "data")
+	var tr obj
+	if err := json.Unmarshal([]byte(word(data, "trman.json")), &tr); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []obj{
+		{"method": "GET", "path": "/trman/", "operation_id": "RegistryPage"},
+		{"method": "GET", "path": "/api/trman/commands/status", "operation_id": "ReadStatus"},
+	} {
+		if _, err := managedInputs(plan, true); err == nil {
+			t.Fatal("로컬 현황판 경로 누락 허용")
+		}
+		tr["operations"] = append(array(tr, "operations"), entry)
+		b, err := json.Marshal(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data["trman.json"] = string(b)
+	}
+	if managed, err := managedInputs(plan, true); err != nil || !managed {
+		t.Fatal("로컬 현황판 경로 확인 실패", err)
+	}
+	if len(requiredRoutes["trman"]) != 1 {
+		t.Fatal("고급 설치 요건이 변경됨")
+	}
+}
+
+func TestInitLocalWebServices(t *testing.T) {
+	var plan []installResource
+	for _, pair := range [][2]string{{"frontman", "frontman"}, {"roleman", "roleman-web"}, {"trman", "trman"}} {
+		plan = append(plan, installResource{ns: pair[0], name: pair[1], kind: "Service", data: obj{"spec": obj{"ports": []any{obj{"port": json.Number("8080")}}}}})
+	}
+	if err := checkLocalWebApps(plan); err != nil {
+		t.Fatal(err)
+	}
+	for i := range plan {
+		port := object(array(child(plan[i].data, "spec"), "ports")[0])
+		port["protocol"] = "UDP"
+		if err := checkLocalWebApps(plan); err == nil {
+			t.Fatal("UDP 허용")
+		}
+		port["protocol"] = "TCP"
+		if err := checkLocalWebApps(slices.Delete(slices.Clone(plan), i, i+1)); err == nil {
+			t.Fatal("필수 화면 서비스 누락 허용")
+		}
+	}
+}

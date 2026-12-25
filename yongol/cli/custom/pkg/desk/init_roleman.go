@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 )
 
 // 서비스별 용골 산출물에서 관리 화면과 키 기반 기능에 필요한 항목을 확인한다.
@@ -19,7 +20,7 @@ var requiredRoutes = map[string]map[string]string{
 	},
 }
 
-func validateRoutes(data obj) error {
+func validateRoutes(data obj, local bool) error {
 	for _, service := range []string{"frontman", "roleman", "trman", "tongmun"} {
 		raw := word(data, service+".json")
 		value, err := bundleJSON([]byte(raw))
@@ -37,7 +38,13 @@ func validateRoutes(data obj) error {
 			}
 			ops[path] = id
 		}
-		for path, id := range requiredRoutes[service] {
+		required := requiredRoutes[service]
+		if local && service == "trman" {
+			required = maps.Clone(required)
+			required["GET /trman/"] = "RegistryPage"
+			required["GET /api/trman/commands/status"] = "ReadStatus"
+		}
+		for path, id := range required {
 			if ops[path] != id {
 				return fmt.Errorf("%s.json에 %s (%s) 필요", service, path, id)
 			}
@@ -63,7 +70,7 @@ func (s *initSession) roleInputs(ctx context.Context, admin string) error {
 	if err != nil {
 		return errors.New("tongmun-roleman-routes 조회 실패")
 	}
-	return validateRoutes(child(routes, "data"))
+	return validateRoutes(child(routes, "data"), s.choice.mode == "local")
 }
 
 func validateRoleDeployment(r installResource) error {
