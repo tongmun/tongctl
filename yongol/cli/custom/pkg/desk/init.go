@@ -67,6 +67,7 @@ type initSession struct {
 	admin, onlyTarget string
 	previousPort      int
 	choice            modeChoice
+	remote            *remoteSite
 	desk
 	reader       *bufio.Scanner
 	run          kubeRun
@@ -83,9 +84,6 @@ func initialize(ctx context.Context, d desk, o options) error {
 		return startInstall(ctx, d, o, run)
 	}
 	s := &initSession{desk: d, reader: bufio.NewScanner(d.in)}
-	if err := s.prepareTarget(ctx, o); err != nil {
-		return err
-	}
 	if o.str("email") == "" && !o.flag("json") && o.str("profile") == "" {
 		c, err := s.chooseMode(ctx, "")
 		if err != nil {
@@ -98,6 +96,9 @@ func initialize(ctx context.Context, d desk, o options) error {
 				return err
 			}
 		}
+	}
+	if err := s.prepareTarget(ctx, o); err != nil {
+		return err
 	}
 	if err := s.automatic(ctx, o, newCatalog(), k3sAccess, localKube); err != nil {
 		return err

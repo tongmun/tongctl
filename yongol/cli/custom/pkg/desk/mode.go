@@ -67,12 +67,12 @@ func (s *initSession) manageMode(ctx context.Context, target string) error {
 				fmt.Fprintln(s.out, "화면 연결 안 됨. tongctl mode local로 다시 연결하세요.")
 			}
 		case "remote":
-			fmt.Fprintf(s.out, "고급 설정    https://%s/   Google 로그인과 2FA (외부 접속 미검증)\n", word(a, domainKey))
+			fmt.Fprintf(s.out, "고급 설정    https://%s/   마지막 확인 상태 · %s (AWS 실시간 조회 제외)\n", word(a, domainKey), accessText(word(a, accessKey)))
 		default:
 			fmt.Fprintln(s.out, "운영 모드 미등록. 기존 외부 연결 여부를 확인하세요.")
 		}
 		if word(a, domainKey) != "" {
-			fmt.Fprintln(s.out, "AWS 자원은 자동 삭제되지 않습니다. 유지 비용은 AWS에서 확인하세요.")
+			fmt.Fprintln(s.out, residualCosts)
 		}
 		return nil
 	}
@@ -125,10 +125,36 @@ func (s *initSession) activate(ctx context.Context, c modeChoice, fresh bool) er
 	if err != nil || dep == nil {
 		return errors.New("통문 Deployment 조회 실패")
 	}
+	ann := child(dep, "metadata", "annotations")
+	domain := word(ann, domainKey)
 	if c.mode == "remote" {
-		if err = s.prepareGoogle(ctx, c); err != nil {
+		if domain != "" && domain != c.domain {
+			return errors.New("기존 통문의 도메인이 다릅니다. 외부 설정을 변경하지 않았습니다")
+		}
+		return s.remoteMode(ctx, c, fresh)
+	}
+	if word(ann, modeKey) == "remote" {
+		if err = s.disconnect(ctx, domain); err != nil {
 			return err
 		}
+	}
+	if err = s.switchGateway(ctx, c, fresh); err != nil {
+		return err
+	}
+	if err = s.startForward(ctx, c.port); err != nil {
+		return fmt.Errorf("로컬 화면 연결 실패. tongctl mode local로 재시도하세요. %w", err)
+	}
+	fmt.Fprintf(s.out, "통문 로컬 화면이 준비되었습니다.\nhttp://localhost:%d/\n", c.port)
+	if domain != "" {
+		fmt.Fprintln(s.out, residualCosts)
+	}
+	return nil
+}
+
+func (s *initSession) switchGateway(ctx context.Context, c modeChoice, fresh bool) error {
+	dep, err := s.get(ctx, gatewayResource)
+	if err != nil || dep == nil {
+		return errors.New("통문 Deployment 조회 실패")
 	}
 	patch, err := modePatch(dep, c, s.admin)
 	if err != nil {
@@ -148,17 +174,6 @@ func (s *initSession) activate(ctx context.Context, c modeChoice, fresh bool) er
 	}
 	if err = s.waitMode(ctx, c, word(child(dep, "metadata"), "uid")); err != nil {
 		return err
-	}
-	if c.mode == "remote" {
-		fmt.Fprintf(s.out, "Google 인증 설정을 적용했습니다. https://%s/ 로그인과 2FA 및 외부 경로는 아직 확인하지 않았습니다.\n", c.domain)
-		return nil
-	}
-	if err = s.startForward(ctx, c.port); err != nil {
-		return fmt.Errorf("로컬 화면 연결 실패. tongctl mode local로 재시도하세요. %w", err)
-	}
-	fmt.Fprintf(s.out, "통문 로컬 화면이 준비되었습니다.\nhttp://localhost:%d/\n", c.port)
-	if word(child(dep, "metadata", "annotations"), domainKey) != "" {
-		fmt.Fprintln(s.out, "기존 AWS 자원은 유지되며 비용이 계속 발생할 수 있습니다.")
 	}
 	return nil
 }

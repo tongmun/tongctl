@@ -1,6 +1,7 @@
 package desk
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,9 +17,10 @@ import (
 
 // 고급 설치의 읽기 전용 사전 점검. AWS 상태만으로 통문 로그인 성공을 판단하지 않는다.
 type remoteInspection struct {
-	out io.Writer
-	run func(context.Context, ...string) ([]byte, error)
-	ns  func(context.Context, string) ([]*net.NS, error)
+	out   io.Writer
+	run   func(context.Context, ...string) ([]byte, error)
+	write func(context.Context, []byte, ...string) ([]byte, error)
+	ns    func(context.Context, string) ([]*net.NS, error)
 }
 
 var (
@@ -29,32 +31,58 @@ var (
 )
 
 func (s *initSession) remoteAWS(ctx context.Context, domain string) error {
+	a, profile, err := s.awsProfile(ctx)
+	if err != nil {
+		return err
+	}
+	site, err := a.site(ctx, domain, profile)
+	if err != nil {
+		return err
+	}
+	s.remote = site
+	return nil
+}
+
+func (s *initSession) awsProfile(ctx context.Context) (remoteInspection, string, error) {
+	var none remoteInspection
 	path, err := exec.LookPath("aws")
 	if err != nil {
-		return errors.New("AWS CLI v2를 설치하고 aws --version으로 확인하세요. https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html")
+		return none, "", errors.New("AWS CLI v2를 설치하고 aws --version으로 확인하세요. https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html")
 	}
 	profile, err := s.modeAnswer(ctx, "AWS CLI 프로필 [default] · 기본값은 Enter")
 	if err != nil {
-		return err
+		return none, "", err
 	}
 	if profile == "" {
 		profile = "default"
 	}
 	if !awsProfileName.MatchString(profile) {
-		return errors.New("AWS 프로필 이름을 확인하세요")
+		return none, "", errors.New("AWS 프로필 이름을 확인하세요")
 	}
-	check := remoteInspection{out: s.out, ns: net.DefaultResolver.LookupNS, run: func(ctx context.Context, args ...string) ([]byte, error) {
+	call := func(ctx context.Context, body []byte, args ...string) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 		defer cancel()
-		args = append(args, "--profile", profile, "--region", "us-east-1", "--output", "json", "--no-cli-pager", "--no-cli-auto-prompt")
-		data, err := exec.CommandContext(ctx, path, args...).Output()
+		if !slices.Contains(args, "--region") {
+			args = append(args, "--region", edgeRegion)
+		}
+		args = append(args, "--profile", profile, "--output", "json", "--no-cli-pager", "--no-cli-auto-prompt")
+		cmd := exec.CommandContext(ctx, path, args...)
+		cmd.Stdin = bytes.NewReader(body)
+		data, err := cmd.Output()
 		var exit *exec.ExitError
-		if errors.As(err, &exit) && strings.Contains(string(exit.Stderr), "AccessDenied") {
-			return nil, awsDenied
+		if errors.As(err, &exit) {
+			msg := string(exit.Stderr)
+			switch {
+			case strings.Contains(msg, "AccessDenied"), strings.Contains(msg, "UnauthorizedOperation"):
+				return nil, awsDenied
+			case args[1] == "describe-stacks" && strings.Contains(msg, "ValidationError") && strings.Contains(msg, "does not exist"):
+				return nil, awsMissingStack
+			}
 		}
 		return data, err
-	}}
-	return check.inspect(ctx, domain, profile)
+	}
+	check := remoteInspection{out: s.out, ns: net.DefaultResolver.LookupNS, write: call, run: func(ctx context.Context, args ...string) ([]byte, error) { return call(ctx, nil, args...) }}
+	return check, profile, nil
 }
 
 // 조회에 실패해도 CLI 원문에는 계정·ARN·기타 민감한 값이 들어가므로 노출하지 않는다.
@@ -62,7 +90,7 @@ func (a remoteInspection) read(ctx context.Context, dst any, action, resource st
 	data, err := a.run(ctx, args...)
 	if errors.Is(err, awsDenied) && action != "" {
 		policy, _ := json.Marshal(map[string]any{"Version": "2012-10-17", "Statement": []any{map[string]string{"Effect": "Allow", "Action": action, "Resource": resource}}})
-		fmt.Fprintf(a.out, "관리자용 조회 권한 예시 · 관리자 프로필 ADMIN_PROFILE과 대상 역할 TARGET_ROLE을 확인하세요. 같은 이름의 정책이 이미 있으면 덮어쓰지 마세요.\naws iam put-role-policy --profile \"${ADMIN_PROFILE:?}\" --role-name \"${TARGET_ROLE:?}\" --policy-name TongmunCheck-%s --policy-document '%s'\n", strings.ReplaceAll(action, ":", "-"), policy)
+		fmt.Fprintf(a.out, "관리자용 조회 권한 예시 · 관리자 프로필 ADMIN_PROFILE과 대상 역할 TARGET_ROLE을 확인하세요. 같은 이름의 정책이 이미 있으면 덮어쓰지 마세요.\naws iam put-role-policy --profile \"${ADMIN_PROFILE:?}\" --role-name \"${TARGET_ROLE:?}\" --policy-name TongmunCheck-%s --policy-document '%s'\n", strings.ReplaceAll(action, ":", "-"), strings.ReplaceAll(string(policy), "'", "\\u0027"))
 		return fmt.Errorf("%w · %s", awsDenied, action)
 	}
 	if err != nil || json.Unmarshal(data, dst) != nil {
@@ -71,33 +99,27 @@ func (a remoteInspection) read(ctx context.Context, dst any, action, resource st
 	return nil
 }
 
-// 서울 Linux 온디맨드 SKU CCR2AHAVFYPUQTQ9, MTK7D9SGKGYR3JD6과
-// https://aws.amazon.com/{vpc,waf,route53}/pricing/ 기준의 예시만 표시한다.
-const remoteEstimate = `비용 예시 · 2026-12 서울, 월 730시간, 종량제 기준 약 US$15.68/월
-EC2 t4g.nano $3.80 · gp3 8GB $0.73 · 공인 IPv4 $3.65 · Route 53 영역 $0.50 · WAF ACL 1개와 규칙 2개 $7
-CloudFront 전송·요청, WAF 요청, DNS 쿼리, 로그, 도메인 비용과 세금은 별도입니다. 기존 자원 비용은 중복 청구되지 않습니다.
-예상 견적을 https://calculator.aws/ 에서 확인하세요. 유료 자원 생성과 도메인 구매는 각각 별도 승인이 필요합니다.
-이번 단계에서는 AWS 자원을 조회만 합니다.
-`
-
-func (a remoteInspection) inspect(ctx context.Context, domain, profile string) error {
-	if !wizardDomain(domain) {
-		return errors.New("서비스 주소는 경로와 포트를 제외한 도메인으로 입력하세요")
-	}
+func (a remoteInspection) account(ctx context.Context, profile string) (string, error) {
 	var who struct{ Account string }
 	if err := a.read(ctx, &who, "", "", "sts", "get-caller-identity", "--query", "{Account:Account}"); err != nil || !awsAccountNumber.MatchString(who.Account) {
-		return fmt.Errorf("AWS 계정을 확인할 수 없습니다. SSO 프로필은 아래 명령으로 설정하고 인증하세요.\naws configure sso --profile %s\naws sso login --profile %s", profile, profile)
+		return "", fmt.Errorf("AWS 계정을 확인할 수 없습니다. SSO 프로필은 아래 명령으로 설정하고 인증하세요.\naws configure sso --profile %s\naws sso login --profile %s", profile, profile)
 	}
-	fmt.Fprintf(a.out, "AWS 계정 ****%s · %s\n%s", who.Account[8:], domain, remoteEstimate)
+	return who.Account, nil
+}
+func (a remoteInspection) site(ctx context.Context, domain, profile string) (*remoteSite, error) {
+	if !wizardDomain(domain) || len(domain) > 64 {
+		return nil, errors.New("ACM 주 도메인으로 사용할 64자 이하의 도메인을 입력하세요")
+	}
+	account, err := a.account(ctx, profile)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(a.out, "AWS 계정 ****%s · %s\n", account[8:], domain)
 	zone, err := a.publicZone(ctx, domain)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	dist, err := a.distribution(ctx, domain, who.Account)
-	if err != nil {
-		return err
-	}
-	return a.records(ctx, domain, zone, dist)
+	return &remoteSite{remoteInspection: a, profile: profile, accountID: account, zone: zone, domain: domain}, nil
 }
 
 func awsDNS(s string) string { return strings.TrimSuffix(strings.ToLower(s), ".") }
@@ -122,7 +144,7 @@ func (a remoteInspection) publicZone(ctx context.Context, domain string) (string
 		}
 	}
 	if root == "" {
-		return "", errors.New("이 계정에 해당 Route 53 공개 영역이 없습니다. 계정과 도메인 등록·위임 상태를 확인하세요. 구매하지 않았습니다")
+		return "", errors.New("선택한 AWS 계정의 Route 53에 이 도메인을 관리하는 공개 호스팅 영역이 없습니다. 설치를 중단했습니다. 호스팅 영역 생성과 도메인 구매는 하지 않습니다")
 	}
 	if !awsResourceID.MatchString(id) {
 		return "", errors.New("Route 53 영역을 하나로 확정할 수 없습니다. 중복된 영역을 확인하세요")
@@ -223,6 +245,12 @@ func (a remoteInspection) records(ctx context.Context, domain, id, target string
 	query := "ResourceRecordSets[?Name=='" + domain + ".' && (Type=='A' || Type=='AAAA' || Type=='CNAME')]"
 	if err := a.read(ctx, &rr, "route53:ListResourceRecordSets", "arn:aws:route53:::hostedzone/"+id, "route53", "list-resource-record-sets", "--hosted-zone-id", id, "--query", query); err != nil {
 		return err
+	}
+	if target == "" {
+		if len(rr) > 0 {
+			return errors.New("기존 DNS 레코드를 덮어쓰지 않습니다. 사용하지 않는 도메인을 지정하세요")
+		}
+		return nil
 	}
 	if len(rr) == 0 {
 		return fmt.Errorf("Route 53에서 %s의 A 별칭 대상을 %s로 설정한 뒤 다시 확인하세요", domain, target)

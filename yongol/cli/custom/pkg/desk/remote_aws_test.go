@@ -18,7 +18,7 @@ func TestRemoteAWSChecks(t *testing.T) {
 	for _, tc := range []struct{ name, op, value, want string }{
 		{"ready", "", "", ""},
 		{"auth", "get-caller-identity", "bad", "aws configure sso"},
-		{"zone", "list-hosted-zones", "[]", "공개 영역이 없습니다"},
+		{"zone", "list-hosted-zones", "[]", "공개 호스팅 영역이 없습니다"},
 		{"wrong-delegation", "get-hosted-zone", `["ns2.example.com"]`, "NS가 다릅니다"},
 		{"delegated", "delegation", `["tm.example.org."]`, "하위 DNS 영역"},
 		{"ambiguous-zone", "list-hosted-zones", `[{"Name":"example.org.","Id":"Z1"},{"Name":"example.org.","Id":"Z2"}]`, "중복"},
@@ -65,9 +65,16 @@ func TestRemoteAWSChecks(t *testing.T) {
 				}
 				return []*net.NS{{Host: "ns1.example.com."}}, nil
 			}}
-			err := check.inspect(context.Background(), "tm.example.org", "default")
+			site, err := check.site(t.Context(), "tm.example.org", "default")
+			if err == nil {
+				var host string
+				host, err = site.distribution(t.Context(), site.domain, site.accountID)
+				if err == nil {
+					err = site.records(t.Context(), site.domain, site.zone, host)
+				}
+			}
 			if tc.want == "" {
-				if err != nil || !strings.Contains(output.String(), "US$15.68") || strings.Contains(output.String(), "123456789012") {
+				if err != nil || !strings.Contains(output.String(), "서비스 레코드") || strings.Contains(output.String(), "123456789012") {
 					t.Fatalf("%v %s", err, output.String())
 				}
 				return

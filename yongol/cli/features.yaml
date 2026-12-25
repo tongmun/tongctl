@@ -5,11 +5,11 @@ features:
     ops:
       - op: Init
         path: "tongctl init"
-        desc: 새 Linux에서는 동의를 받아 k3s를 준비하고 로컬 또는 고급 설치를 선택해 필수 구성을 검증한다.
+        desc: 로컬 또는 고급 설치를 선택한다. 고급은 DNS 위임을 먼저 확인하고 승인 후 AWS 스택과 관리자 화면을 검증한다.
         public: true
       - op: Mode
         path: "tongctl mode"
-        desc: 현재 운영 모드를 확인하거나 로컬과 외부 접속 사이의 전환을 요청한다.
+        desc: 운영 모드를 확인하고 외부 차단 후 로컬로, 승인과 인증 검증 후 원격으로 전환한다.
         public: true
       - op: Login
         path: "tongctl login"

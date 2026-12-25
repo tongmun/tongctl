@@ -71,7 +71,7 @@ Linux 또는 systemd가 실행 중인 WSL에서 공식 배포판 `tongctl`을 �
 tongctl init
 ```
 
-**새 PC에 Kubernetes가 없으면** k3s 설치 여부를 먼저 묻는다. Enter 또는 `y`로 승인한다. `n` 또는 입력 종료 시 중단한다. 관리자 비밀번호는 sudo가 터미널에서 직접 받는다. 승인한 설치는 k3s 서버를 부팅 시 자동 실행하도록 설정한다. 실행 옵션은 `server --disable=traefik --node-name=tongmun`이다. 설치 후 최대 3분간 `tongmun` 노드의 Ready 상태를 기다린 뒤 통문 설치 마법사를 계속한다. 이후 통문 설치를 취소해도 설치된 k3s는 유지된다.
+**설치 방식을 먼저 선택한다.** 고급 설치는 AWS 계정과 Route 53 공개 호스팅 영역부터 점검한다. 새 PC에 Kubernetes가 없으면 그다음에 k3s 설치 여부를 묻는다. Enter 또는 `y`로 승인한다. `n` 또는 입력 종료 시 중단한다. 관리자 비밀번호는 sudo가 터미널에서 직접 받는다. 승인한 설치는 k3s 서버를 부팅 시 자동 실행하도록 설정한다. 실행 옵션은 `server --disable=traefik --node-name=tongmun`이다. 설치 후 최대 3분간 `tongmun` 노드의 Ready 상태를 기다린 뒤 통문 설치 마법사를 계속한다. 이후 통문 설치를 취소해도 설치된 k3s는 유지된다.
 
 - [공식 스크립트](https://get.k3s.io/)는 [검토한 설치본](https://github.com/k3s-io/k3s/blob/9c065849737a9fb87e82cb63b242531f35c644aa/install.sh)의 SHA256 `458e9226b72420fb539266cb4bed47f1c8f2d0332ce17da5aff4811ba4bd6985`와 대조한다. 값이 달라지면 실행하지 않는다. 이때 최신 tongctl 배포판을 확인한다. k3s 서버 버전은 공식 스크립트의 stable 채널을 따른다.
 - 기존 Kubernetes 도구, 접속 설정, 부분 설치 흔적이나 접근 오류가 있으면 k3s를 자동 설치하지 않는다. 기존 설치의 상태와 권한을 확인한다. `--bundle`도 k3s 설치를 제안하지 않는다.
@@ -81,11 +81,25 @@ tongctl init
 
 로컬 화면은 같은 컴퓨터의 다른 사용자와 프로그램에서도 열 수 있다. 본인만 쓰는 신뢰할 수 있는 PC에서 사용하고, 공유기·외부 터널·리버스 프록시로 이 포트를 공개하지 않는다. 브라우저에서 로그인을 생략해도 토문 사이의 인증과 RoleMan 권한 검사는 유지한다.
 
-**외부 접속을 준비하려면 고급 설치를 선택한다.** Google 로그인 가능한 최초 관리자 이메일, 서비스 도메인과 AWS CLI 프로필을 준비한다. 도메인은 `tm.example.com`처럼 입력하고 Google Cloud 콘솔의 웹 애플리케이션 OAuth 클라이언트에는 `https://tm.example.com/v1/login`처럼 화면에 표시된 리디렉션 URI를 등록한다. AWS 설정 점검만으로 도메인을 구매하거나 외부 접속을 개방하지 않는다. 실제 외부 접속에는 Google 로그인과 2FA, 인증서 및 외부 경로 설정이 필요하다.
+로컬 화면은 설치한 통문 파드에 연결한 동안 열린다. 호스트를 재시작하거나 파드를 교체했다면 `tongctl mode local`을 다시 실행한다.
 
-로컬 화면은 설치한 통문 파드에 연결한 동안 열린다. 호스트를 재시작하거나 파드를 교체했다면 `tongctl mode local`을 다시 실행한다. 기존 설치에 이 기능이 포함된 통문·FrontMan·RoleMan 이미지가 필요하다.
+#### 고급 설치 · AWS
 
-고급 설치는 기존 Route 53, CloudFront, WAF, 인증서와 VPC 원본을 확인한다. 비어 있는 AWS 계정에서 네트워크와 서버를 자동 생성하지 않는다. Google OAuth 클라이언트 JSON을 지정하면 클러스터에 인증 설정을 보관한다. 기존 설정과 관리자나 도메인이 다르면 덮어쓰지 않는다. 로컬 전환 시 통문 파드가 교체되고 로컬 전용 화면은 루프백에서만 열린다. 바스티온과 CloudFront 자체를 끄는 동작은 포함하지 않는다.
+`tongctl init`에서 고급 설치를 선택하거나 기존 설치에서 `tongctl mode remote`를 실행한다. 두 경로 모두 같은 마법사로 AWS 준비부터 관리자 로그인과 FrontMan 홈 확인까지 진행한다. **일반 공개는 마지막에 별도로 승인한다.** 새 통문·GateMan·FrontMan·RoleMan 이미지가 포함된 설치판이 필요하다. 구버전은 원격 모드 또는 홈 확인을 지원하지 않을 수 있다.
+
+1. Linux 또는 WSL 사용자 세션에 systemd, OpenSSH 클라이언트와 [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)를 준비한다. Google 관리자 이메일, 도메인, AWS CLI 프로필(기본 `default`)을 입력한다. 예를 들어 도메인이 `jw.tongmun.com`이면 Google Cloud 콘솔의 웹 애플리케이션 OAuth 클라이언트에 `https://jw.tongmun.com/v1/login`을 등록한다.
+2. **선택한 AWS 계정에서 해당 도메인을 관리하는 Route 53 공개 호스팅 영역이 없으면 설치나 모드 변경 전에 멈춘다.** 부모 영역인 `tongmun.com`이 실제로 위임되어 있고 하위 영역으로 따로 위임하지 않았다면 사용할 수 있다. 중복 영역, 잘못된 NS 위임, 조회 권한 부족은 각각 별도로 알려준다. 호스팅 영역을 만들거나 도메인을 구매하지 않는다.
+3. 통문 설치 후 현재 공인 IPv4 한 개를 입력한다. 신규 생성·재사용할 스택과 변경할 접근 범위, 원본 인증서 약관, 유지 비용 안내를 검토한다. 이 단계에서 Enter만 누르면 AWS 변경을 취소한다. `y`로 승인한 뒤 Google OAuth 클라이언트 JSON의 경로를 지정한다. 기존 불변 인증 설정이 일치하면 재사용한다.
+4. 설치기는 [서울 스택](yongol/cli/custom/pkg/desk/remote_stack_regional.json)에 VPC, 서브넷, 라우팅, 보안 그룹, t4g.nano 바스티온·EBS·공인 IPv4, 인증서·VPC Flow Logs용 IAM 역할과 로그 그룹을 준비한다. [미국 동부 스택](yongol/cli/custom/pkg/desk/remote_stack_global.json)에 ACM 인증서, CloudFront VPC 원본과 배포, WAF·IP 집합, Route 53 별칭을 준비한다. 기존 서비스 레코드나 별도 운영 중인 스택을 임의로 인수하지 않는다.
+5. CloudFront 비활성·WAF 기본 차단을 확인하고 통문·GateMan 원격 모드를 적용한다. SSH 원본 주소는 입력한 IPv4 하나로 제한하고, 원본 웹 포트는 CloudFront 관리 보안 그룹에만 허용한다. EC2 콘솔 출력으로 확인한 호스트 키를 사용해 전용 SSH 역터널과 GateMan 상호 TLS 연결을 연다. 원본 인증서의 DNS 검증에는 `_acme-challenge` TXT 레코드만 일시 변경하며, 공개 인증서 도메인은 인증서 투명성 로그에 남는다.
+6. 한국에 있는 관리자 IP 한 곳에서만 HTTPS를 연다. 브라우저가 열리면 최초 관리자 Google 계정으로 로그인하고 2단계 인증을 마친다. WSL에서는 Windows 기본 브라우저를 사용한다. 자동 실행이 안 되면 터미널에 표시한 일회성 주소를 직접 연다. 통문이 실제 FrontMan 루트 화면과 홈 API 성공을 함께 확인해야 다음 단계로 넘어간다.
+7. 다른 한국 IP에도 로그인을 허용할지 선택한다. Enter는 관리자 IP만 유지한다. 이 설치의 WAF는 국가·주소·호스트 정책을 적용하며 동적 IP 차단 목록 동기화는 포함하지 않는다.
+
+**비용 및 권한** · EC2, EBS, 공인 IPv4, WAF, Route 53, CloudWatch 로그에는 유지비가 발생한다. 전송량·요청 수·로그량에 따라 과금이 달라지므로 [AWS 요금 계산기](https://calculator.aws/)로 검토한다. 실패하거나 로컬로 돌아가도 스택은 삭제하지 않아 비용이 계속 발생할 수 있다.
+
+AWS 호출은 지정한 CLI 프로필로 수행한다. 조회 권한이 부족하면 해당 작업에 한정된 관리자 검토용 정책 예시를 표시하며 스스로 권한을 높이지 않는다. 구축 계정에는 위 두 CloudFormation 스택의 생성·조회·변경과 각 템플릿 자원의 프로비저닝 권한이 필요하다. 서울 스택은 이름을 자동 지정하는 IAM 역할을 생성하므로 `CAPABILITY_IAM`을 사용한다. `iam:PassRole`은 전용 인증서·로그 역할과 각각 EC2·VPC Flow Logs 서비스에 한정한다. 설치 전 조직의 권한 경계와 리전 제한을 확인한다.
+
+**중단과 재개** · 비공개 필수 구성이 완료된 이후에는 `tongctl mode remote`로 재개한다. 같은 클러스터·도메인·계정의 소유 표식과 템플릿이 일치하는 완료된 스택만 재사용한다. 스택 변경 중에는 완료를 기다린 뒤 다시 시도한다. 전환 도중 오류가 발생하면 터널 중지와 WAF 차단 및 배포 비활성화를 시도하며, 차단이 확인되지 않으면 로컬 로그인 생략으로 넘어가지 않는다. 파드 교체·재부팅·사용자 세션 종료로 중계가 끊겼다면 같은 명령으로 재연결한다.
 
 설치 승인 후에는 환경 준비부터 서비스 확인까지 다섯 단계로 진행 상황을 표시한다. 자원별 확인 내역은 `tongctl init --verbose`로 볼 수 있다. 실패한 자원과 원인은 기본 화면에도 표시한다.
 
@@ -93,9 +107,9 @@ tongctl init
 
 | 명령 | 동작 |
 |---|---|
-| `tongctl mode` | 현재 운영 모드와 접속 정보를 조회한다. |
-| `tongctl mode local` | 이 PC에서만 사용할 화면을 준비한다. AWS 자원은 자동으로 삭제되지 않아 비용이 계속 발생할 수 있다. |
-| `tongctl mode remote` | 고급 설치에 필요한 도메인과 AWS 설정을 확인한다. |
+| `tongctl mode` | 현재 운영 모드와 마지막 확인 상태를 조회한다. AWS에 실시간 조회하지 않는다. |
+| `tongctl mode local` | 기존 원격 연결과 GateMan을 중지하고 WAF 차단과 CloudFront 비활성화를 확인한 뒤 로컬 화면을 연다. AWS 자원은 유지된다. |
+| `tongctl mode remote` | 기존 구성을 점검한 뒤 같은 고급 설치 마법사를 재개한다. |
 
 #### 기존 비공개 설치
 
