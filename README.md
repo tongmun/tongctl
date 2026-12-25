@@ -143,6 +143,8 @@ tongctl init admin@example.org --bundle ./bundle
 
 #### 최초 준비와 재실행
 
+공식 묶음의 초기 관리자 등록 Job은 Kubernetes API에 접근해야 한다. 설치기는 기존 DNS 송신 정책을 보존하고 `tongmun/trust-bootstrap-apiserver` NetworkPolicy를 추가한다. `trust-bootstrap`의 앱과 Job 이름 라벨이 모두 일치하는 파드에서만 API Service의 TCP 443과 준비된 실제 API 주소별 HTTPS 포트로 송신을 허용한다. IPv4는 /32, IPv6는 /128 단위다. 설치 계정이 `default/kubernetes` Service와 해당 EndpointSlice 목록을 조회할 수 없거나 대상이 불명확하면 설치를 중단한다.
+
 로컬 k3s에서는 검증한 OCI 묶음의 이미지 이름을 그대로 가져온다. 이전 판에서 PostgreSQL 시작 시 containerd가 `import-날짜@sha256:…` 이미지를 찾지 못했다면 k3s를 삭제하지 말고 수정판에서 같은 설정으로 다시 시도한다.
 
 통합 묶음은 `tongmun-roleman-routes`에 용골이 생성한 서비스별 작업 명세를 포함한다. 설치기는 이 명세와 필수 작업을 대조한다. 설치 승인 직후 클러스터 UID를 다시 조회해 대상이 달라졌으면 변경 전에 중단한다. UID와 지문은 재입력할 필요가 없다. 로컬 묶음은 화면에 표시한 SHA256을 배포자가 제공한 값과 직접 대조한다.

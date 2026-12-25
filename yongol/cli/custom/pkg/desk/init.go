@@ -307,6 +307,10 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 			return err
 		}
 	}
+	plan, err = s.trustEgress(ctx, plan)
+	if err != nil {
+		return err
+	}
 	var out strings.Builder
 	if o.flag("verbose") {
 		fmt.Fprintf(&out, "%s %q 컨텍스트 %q 클러스터 UID %s\n묶음 SHA256 %s\n", family, v, s.current, s.uid, bundle.Digest)
