@@ -112,6 +112,10 @@ func (s *initSession) selectCluster(ctx context.Context, o options, access func(
 }
 
 func validateSudo(ctx context.Context) error {
+	// Ubuntu cloud images can allow passwordless commands while sudo -v still prompts.
+	if exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "--", "/usr/bin/true").Run() == nil {
+		return nil
+	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/sudo", "-v")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
