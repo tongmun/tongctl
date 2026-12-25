@@ -94,6 +94,7 @@ func cacheImage(ctx context.Context, cl *http.Client, path string, a imageAsset)
 	}
 	req.Header.Set("Accept-Encoding", "identity")
 	req.Header.Set("Accept", "application/octet-stream")
+	req.URL.RawQuery = "sha256=" + a.SHA256
 	res, err := cl.Do(req)
 	if err != nil {
 		return errors.New("설치 이미지 다운로드 실패")

@@ -61,6 +61,10 @@ func (c releaseCatalog) get(ctx context.Context, url string, limit int64) ([]byt
 	}
 	req.Header.Set("Accept-Encoding", "identity")
 	req.Header.Set("Cache-Control", "no-cache")
+	// 같은 태그로 재발행한 경우 기존 CDN 응답과 섞이지 않게 한다.
+	if req.URL.Host == "github.com" {
+		req.URL.RawQuery = fmt.Sprintf("install=%d", time.Now().UnixNano())
+	}
 	res, err := c.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("GitHub 연결 실패 %s", url)
