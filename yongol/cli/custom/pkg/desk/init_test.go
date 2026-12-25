@@ -524,10 +524,13 @@ func TestInitLocalInstalledSnapshot(t *testing.T) {
 		plan = append(plan, installResource{ns: app.namespace, name: app.service, kind: "Service", data: obj{"spec": obj{"ports": []any{obj{"port": 8080}}}}})
 	}
 	catalog := installResource{part: "trman", ns: "trman", name: "trman-catalog-example", kind: "ConfigMap", data: obj{"immutable": true, "data": obj{"catalog.json": `{"items":[]}`}}}
+	if err := localWebPlan(plan, b); err == nil || !strings.Contains(err.Error(), "installed.json") {
+		t.Fatal("로컬 카탈로그 누락 허용", err)
+	}
 	plan = append(plan, catalog)
 	last := len(plan) - 1
-	if err := localWebPlan(plan, b); err != nil || len(child(plan[last].data, "data")) != 1 {
-		t.Fatal("이전 카탈로그 변경", err)
+	if err := localWebPlan(plan, b); err == nil || !strings.Contains(err.Error(), "installed.json") || len(child(plan[last].data, "data")) != 1 {
+		t.Fatal("로컬 설치 명부 누락 허용 또는 원본 변경", err)
 	}
 	original := child(catalog.data, "data")
 	original["installed.json"] = `{"items":[]}`

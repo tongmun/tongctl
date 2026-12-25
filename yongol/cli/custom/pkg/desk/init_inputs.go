@@ -73,9 +73,9 @@ func localWebPlan(plan []installResource, bundle *initBundle) error {
 		}
 		catalog = r
 	}
-	// 이전 판의 서명된 설치 묶음에는 명부 자리가 없다.
+	// 새 로컬 웹 구성은 현황판 세 개와 함께 설치 명부도 반드시 제공한다.
 	if catalog == nil {
-		return nil
+		return errors.New("TRMan 초기 설치 명부 installed.json이 없습니다. 로컬 설치용 TRMan 묶음을 확인하세요")
 	}
 	var items []obj
 	for _, part := range bundle.Parts {
