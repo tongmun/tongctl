@@ -278,6 +278,44 @@ func TestInitLocalJobChecks(t *testing.T) {
 		t.Fatal(commands)
 	}
 }
+
+func TestInitNetworkPolicyRoundTrip(t *testing.T) {
+	for _, direction := range []string{"Ingress", "Egress"} {
+		key := strings.ToLower(direction)
+		types := []any{"Ingress", "Egress"}
+		plan := obj{"policyTypes": types, key: []any{}, "podSelector": obj{"matchLabels": obj{"app": "db"}}}
+		r := installResource{kind: "NetworkPolicy", data: obj{"spec": plan}}
+		got := obj{"spec": obj{"policyTypes": types, "podSelector": plan["podSelector"]}}
+		spec := child(got, "spec")
+		if !r.matches(got) || spec[key] != nil {
+			t.Fatal("API omitempty must not alter the policy", key)
+		}
+		spec[key] = []any{obj{}}
+		if r.matches(got) {
+			t.Fatal("allow-all rule accepted", key)
+		}
+		delete(spec, key)
+		spec["policyTypes"] = []any{"Ingress"}
+		if r.matches(got) {
+			t.Fatal("changed directions accepted")
+		}
+		plan["policyTypes"] = []any{}
+		spec["policyTypes"] = []any{}
+		if r.matches(got) {
+			t.Fatal("missing direction was not explicit", key)
+		}
+		plan["policyTypes"], spec["policyTypes"] = types, types
+		r.kind = "ConfigMap"
+		if r.matches(got) {
+			t.Fatal("normalization leaked to other resources")
+		}
+		r.kind = "NetworkPolicy"
+		plan[key] = []any{obj{}}
+		if r.matches(got) {
+			t.Fatal("missing nonempty rule accepted", key)
+		}
+	}
+}
 func TestInitNoHostChanges(t *testing.T) {
 	for _, input := range []string{"", "k3s 검토\n"} {
 		var output bytes.Buffer

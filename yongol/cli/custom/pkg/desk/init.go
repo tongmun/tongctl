@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/mail"
 	"os/exec"
 	"reflect"
@@ -453,7 +454,7 @@ func (s *initSession) install(ctx context.Context, plan []installResource, admin
 			continue
 		}
 		current, err := s.get(ctx, r)
-		if err != nil || !includes(current, r.data) || child(current, "metadata")["deletionTimestamp"] != nil || !workloadReady(current) {
+		if err != nil || !r.matches(current) || child(current, "metadata")["deletionTimestamp"] != nil || !workloadReady(current) {
 			return fmt.Errorf("%s 최종 준비 재확인 실패", r.label())
 		}
 	}
@@ -472,6 +473,24 @@ func (s *initSession) install(ctx context.Context, plan []installResource, admin
 	}
 	_, err := fmt.Fprintln(s.out, "비공개 필수 구성 설치와 검증을 마쳤습니다. 관리자 로그인과 외부 공개는 별도 절차입니다.")
 	return err
+}
+
+// API 서버는 NetworkPolicy의 빈 규칙 목록을 생략한다. policyTypes로
+// 명시한 방향만 복원하고, 실제 규칙이나 다른 자원의 필드는 그대로 비교한다.
+func (r installResource) matches(got obj) bool {
+	if r.kind == "NetworkPolicy" && child(got, "spec") != nil {
+		got = maps.Clone(got)
+		spec := maps.Clone(child(got, "spec"))
+		got["spec"] = spec
+		for _, direction := range []string{"Ingress", "Egress"} {
+			key := strings.ToLower(direction)
+			_, present := spec[key]
+			if !present && slices.Contains(array(child(r.data, "spec"), "policyTypes"), any(direction)) {
+				spec[key] = []any{}
+			}
+		}
+	}
+	return includes(got, r.data)
 }
 
 // 서버가 더한 기본 속성은 허용하되 요청한 값과 순서가 하나라도 다르면 인수하지 않는다.
@@ -548,7 +567,7 @@ func (s *initSession) ensure(ctx context.Context, r installResource) error {
 		if r.phase == 13 {
 			return errors.New("새 검증 Job 이름 충돌")
 		}
-		if !includes(got, r.data) || child(got, "metadata")["deletionTimestamp"] != nil {
+		if !r.matches(got) || child(got, "metadata")["deletionTimestamp"] != nil {
 			return errors.New("기존 자원과 설치 계획이 다릅니다. 자동 교체하지 않습니다")
 		}
 		if err = r.checkCurrent(got); err != nil {
@@ -637,7 +656,7 @@ func (s *initSession) wait(parent context.Context, r installResource) error {
 		if err != nil {
 			return err
 		}
-		if got == nil || !includes(got, r.data) || child(got, "metadata")["deletionTimestamp"] != nil {
+		if got == nil || !r.matches(got) || child(got, "metadata")["deletionTimestamp"] != nil {
 			return errors.New("자원 또는 승인된 명세가 준비 도중 변경됨")
 		}
 		if err := r.checkCurrent(got); err != nil {
