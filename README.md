@@ -28,8 +28,8 @@
 `tongctl init --bundle ./bundle --admin admin@example.org`은 비공개 설치 명령이다. 설치 명세와 클러스터를 검토하고 터미널에서 직접 승인한다. 인자를 생략하면 대화로 입력한다. 메시지용 프로필과 설치 권한은 별개다. 실제 배포판 이미지와 최초 신뢰 자료가 준비되지 않은 환경은 설치를 마칠 수 없다.
 
 - 현재 kubectl 컨텍스트의 표준 Kubernetes 또는 k3s를 재사용한다. 도구·컨텍스트가 없거나 접속이 안 되면 설치하지 않는다. k3s가 필요하면 먼저 운영자가 설치를 승인하고 직접 준비한다. 호스트 설치 명령, sudo, 외부 다운로드는 실행하지 않는다.
-- 공용 PostgreSQL, cert-manager, 최초 신뢰와 관리자 등록 뒤 통문, MsgMan 1개, TRMan, FrontMan, GateMan, AuditMan 여섯 개를 준비한다. 외부 공개나 선택 토문 설치, 수동 연결은 하지 않는다. 기존 관리자와 인증서, 데이터는 교체하지 않는다. 중단 시 같은 묶음과 같은 관리자로 재실행한다.
-- 배포 묶음 루트의 `init.json`은 숫자 `version` 1과 객체 `components`를 가진다. 키는 `postgres`, `cert-manager`, `trust`, `tongmun`, `msgman`, `trman`, `frontman`, `gateman`, `auditman`이다. 각 항목의 `version`은 1.2.3 형태이고, `sha256`은 해당 파일 바이트의 소문자 16진수 64자이며, `images`는 파일에서 사용하는 모든 이미지의 레지스트리 포함 다이제스트 참조 배열이다. 태그는 허용하지 않는다. 루트 지문은 배포 담당자가 별도로 전달한 신뢰 가능한 값과 대조한다.
+- 공용 PostgreSQL, cert-manager, 최초 신뢰와 관리자 등록 뒤 MsgMan 1개, RoleMan, 통문, TRMan, FrontMan, GateMan, AuditMan 일곱 개를 준비한다. 외부 공개나 선택 토문 설치, 수동 연결은 하지 않는다. 기존 관리자와 인증서, 데이터는 교체하지 않는다. 중단 시 같은 묶음과 같은 관리자로 재실행한다.
+- 배포 묶음 루트의 `init.json`은 숫자 `version` 1과 객체 `components`를 가진다. 키는 `postgres`, `cert-manager`, `trust`, `msgman`, `roleman`, `tongmun`, `trman`, `frontman`, `gateman`, `auditman`이다. 각 항목의 `version`은 1.2.3 형태이고, `sha256`은 해당 파일 바이트의 소문자 16진수 64자이며, `images`는 파일에서 사용하는 모든 이미지의 레지스트리 포함 다이제스트 참조 배열이다. 태그는 허용하지 않는다. 루트 지문은 배포 담당자가 별도로 전달한 신뢰 가능한 값과 대조한다.
 - 각 `<키>/k8s/init.json`은 미리 검토하고 오프라인에서 렌더링한 Kubernetes JSON이다. 최상위 항목은 `apiVersion: v1`, `kind: List`, `items`뿐이다. 인덱스 64 KiB, 구성별 8 MiB 이내이며 심볼릭 링크·중복 키·리소스 중복·외부 명세·임의 실행 명령을 허용하지 않는다. Secret 원문을 묶음에 넣지 않는다.
 - 실제 신뢰 등록과 준비 상태, 인증된 통신, 비공개 GateMan 방어와 AuditMan 실감사 검증이 모두 필요하다. 로그인 화면 응답·리디렉션·401·준비 상태는 관리자가 Google 로그인과 2단계 인증을 마쳤다는 증명이 아니다. 관리자 로그인은 실제 환경에서 별도로 확인한다.
 
@@ -37,7 +37,16 @@
 
 신뢰 Job과 SQL Job은 최초 등록을 담당한다. 승인된 세 신원은 front·auditman 각 90일, verify-bootstrap 1시간이며 파일 권한은 없다. 재실행으로 만료나 회수가 해제되지 않는다. 이미 실패한 최초 등록 Job은 운영자가 원인과 복구 계획을 검토해야 한다. 확인이 끝난 자원은 재사용하고, 실행마다 새 검증 Job을 만들어 과거 성공을 재사용하지 않는다. 검증용 Job의 보존 정책은 운영자가 관리한다.
 
-검증한 범위는 생성된 명령, 합성 Kubernetes 응답을 통한 중단·재개와 관리자 보존, 여섯 토문과 신뢰 Job의 오프라인 설치 입력이다. 공용 PostgreSQL TLS 이미지, 공식 cert-manager 배포판과 실감사 센서는 별도 입력이다. 실제 클러스터 설치와 권한 부여는 확인하지 않았다.
+**RoleMan 선행 조건**
+
+- `roleman/k8s/init.json`에 전용 Namespace, HTTP 관리용 `roleman-web:8080`, mTLS 인가용 `roleman:8443`, RoleMan Deployment가 필요하다. 기존 묶음은 RoleMan과 이에 맞춘 통문 이미지를 추가하고 인덱스를 다시 생성한다.
+- 설치 전 `roleman` 네임스페이스에 전용 PostgreSQL 데이터베이스의 `roleman-db` Secret과 `roleman-tls` Secret을 준비한다. `tongmun` 네임스페이스에는 `tongmun-roleman-tls`가 필요하다. 서버 인증서 DNS는 `roleman.roleman.svc`, 클라이언트 CN과 단일 DNS SAN은 `tongmun`이다. 명령은 Secret 이름만 확인한다. 실제 인증서 검증은 상호 TLS 연결에서 이루어진다.
+- `roleman-access` ConfigMap의 `admin-emails`에는 승인한 한 명의 이메일을, `bootstrap-trman`에는 문자열 `true`를 지정한다. RoleMan이 빈 DB에만 최초 권한을 등록한다. 기존 관리자에게 권한이 부족하면 자동 복원하지 않는다.
+- `tongmun-roleman-routes` ConfigMap에는 해당 이미지와 같은 용골 판의 `authz.json`을 `frontman.json`, `roleman.json`, `trman.json`, `tongmun.json`으로 제공한다. 통문의 키 신원 확인과 파일 작업도 경로·메서드·작업 이름을 대조한다. 이 확인으로 권한을 부여하지 않는다. 최초 권한은 FrontMan 화면과 홈, RoleMan 화면·조회·저장, TRMan Catalog 조회다. TRMan Change는 포함하지 않는다.
+- SQL 등록 후 MsgMan, RoleMan, 통문 순으로 준비를 확인한다. 최초 관리자가 통문 로그인과 2단계 인증을 마친 뒤 FrontMan 홈과 RoleMan 관리 화면·조회, TRMan 카탈로그를 실제로 열어 확인한다. 설정 파일과 TCP 준비 상태는 이 접근을 보증하지 않는다.
+- 새 `verify-bootstrap` Job은 AuditMan이 같은 요청 번호로 보낸 `roleman_manage_page_200`과 `roleman_read_state_200`을 모두 확인한다. 두 값 중 하나라도 누락되거나 거짓이면 검증에 실패한다. 인증된 접근을 관측하는 실센서와 최신 AuditMan·검증 Job 이미지를 함께 준비한다.
+
+생성한 명령의 중단·재개와 관리자 보존은 합성 Kubernetes 응답으로 검증했다. RoleMan과 통문은 Kustomize 렌더링 결과에 합성 이미지 참조를 넣어 설치 계획을 확인했다. 공용 PostgreSQL TLS 이미지, 공식 cert-manager 배포판과 실감사 센서는 별도 입력이다. 실제 클러스터 설치와 권한 부여는 확인하지 않았다.
 
 ### 키 받기
 
@@ -105,6 +114,12 @@ tongctl receive --json --file-dir ./받은파일
 - 올리다 끊기면 통문이 받은 데부터 이어서 한다. 그래도 안 되면 발행하지 않고 실패로 끝난다. 오류에 나온 식별자를 `--id`로 주어 다시 하면 이어서 한다. 올리기의 시한이 지났으면(`file_not_ready`) 새 식별자로 한다.
 - 파일이 있는 메시지는 `--file-dir 폴더`(이미 있는 폴더)를 주어야 받는다. `receive`와 `request`에 쓴다. 참조를 이름으로 저장하고, 크기와 SHA-256이 맞을 때만 `file_path`를 붙여 내고 수신을 확인한다. 폴더를 주지 않았거나 받다가 실패하면 확인하지 않고 멈춘다.
 - 통문에 파일이 없으면 `file_error`를 붙여 메시지만 내고 확인한 뒤, 끝에 종료 코드 1로 알린다.
+
+### PushMan 설정 변경을 위임할 때
+
+아래의 `pushman-office`는 책상에서 상태를 보고하는 예시다. 쿠버 PushMan의 저장소 정책 변경과 구분한다. 정책 변경 명령을 지원하는 배포판에서는 등록된 PushMan 하나를 `request --recipient`로 지정하고, 해당 배포판이 정의한 요청 주제와 회신 주제만 로그인 때 승인받는다. 수신자를 생략하면 구독자 전체에 전달되므로 설정 변경에 사용하지 않는다.
+
+로그인과 주제 승인은 메시지를 주고받는 권한이다. 저장소별 변경 권한은 PushMan이 별도로 확인해야 하며 RoleMan 위임을 확인할 수 없으면 변경을 보류한다. `accepted`는 접수만 의미한다. `replied`여도 지정한 발행자의 응답과 실제 변경 결과를 확인한다. 설정 변경을 GitHub 반출 승인으로 간주하지 않는다.
 
 ### 발행하고 답 기다리기
 

@@ -12,7 +12,7 @@ import (
 )
 
 // init에는 폐쇄된 목록만 둔다. 별도 토문은 TRMan이 관리한다.
-var initComponents = []string{"postgres", "cert-manager", "trust", "tongmun", "msgman", "trman", "frontman", "gateman", "auditman"}
+var initComponents = []string{"postgres", "cert-manager", "trust", "msgman", "roleman", "tongmun", "trman", "frontman", "gateman", "auditman"}
 
 type obj = map[string]any
 
@@ -208,6 +208,18 @@ func initPlan(b *initBundle, admin string) ([]installResource, error) {
 			if err := r.private(); err != nil {
 				return nil, fmt.Errorf("%s: %w", r.label(), err)
 			}
+			if r.kind == "Deployment" && (part.Name == "tongmun" || part.Name == "roleman") {
+				if err := validateRoleDeployment(r); err != nil {
+					return nil, fmt.Errorf("%s: %w", r.label(), err)
+				}
+			}
+			if part.Name == "roleman" && r.kind == "Service" {
+				port := map[string]string{"roleman": "8443", "roleman-web": "8080"}[r.name]
+				ports := array(child(o, "spec"), "ports")
+				if port == "" || len(ports) != 1 || fmt.Sprint(object(ports[0])["port"]) != port {
+					return nil, fmt.Errorf("%s: 인가 8443·관리 8080 서비스 확인 필요", r.label())
+				}
+			}
 			if r.kind == "Certificate" {
 				target := r.ns + "/" + word(child(o, "spec"), "secretName")
 				if targets[target] {
@@ -236,7 +248,7 @@ func initPlan(b *initBundle, admin string) ([]installResource, error) {
 			resources = append(resources, r)
 		}
 	}
-	need := []string{"postgres/StatefulSet/postgres", "cert-manager/Deployment/cert-manager", "cert-manager/Deployment/cert-manager-cainjector", "cert-manager/Deployment/cert-manager-webhook", "tongmun/Job/trust-bootstrap", "msgman/Job/sql-bootstrap", "tongmun/Job/verify-bootstrap"}
+	need := []string{"roleman/Service/roleman", "roleman/Service/roleman-web", "postgres/StatefulSet/postgres", "cert-manager/Deployment/cert-manager", "cert-manager/Deployment/cert-manager-cainjector", "cert-manager/Deployment/cert-manager-webhook", "tongmun/Job/trust-bootstrap", "msgman/Job/sql-bootstrap", "tongmun/Job/verify-bootstrap"}
 	for _, name := range initComponents {
 		if name != "trust" {
 			need = append(need, "Namespace/"+name)

@@ -162,6 +162,9 @@ func startInstall(ctx context.Context, d desk, o options, run kubeRun) error {
 	if err != nil {
 		return err
 	}
+	if err = s.roleInputs(ctx, admin); err != nil {
+		return err
+	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "%s %q 컨텍스트 %q 클러스터 UID %s\n묶음 SHA256 %s\n", family, v, s.current, s.uid, bundle.Digest)
 	for _, part := range bundle.Parts {
@@ -174,6 +177,7 @@ func startInstall(ctx context.Context, d desk, o options, run kubeRun) error {
 		fmt.Fprintln(&out, " ", r.label())
 	}
 	fmt.Fprintf(&out, "비공개 설치. 최초 관리자 %q. 기존 자원·권한·인증서 변경 및 자동 연장 금지.\n", admin)
+	fmt.Fprintln(&out, "RoleMan 빈 DB 최초 관리자만 route/front RootPage·FrontPage·FrontSlashPage·Home, route/roleman ManagePage·ReadState·SaveState, route/trman Catalog 허용. Change 제외.")
 	fmt.Fprintln(&out, "최초 승인만, 파일 권한 없음. front spiffe://tongmun.com/ns/frontman/sa/frontman 구독 decision.requested 90일")
 	fmt.Fprintln(&out, "auditman spiffe://tongmun.com/ns/auditman/sa/auditman 발행 audit.incident 구독 audit.observed 90일")
 	fmt.Fprintln(&out, "verify-bootstrap spiffe://tongmun.com/ns/tongmun/sa/verify-bootstrap 발행 audit.observed 구독 audit.incident 1시간")
@@ -189,12 +193,20 @@ func startInstall(ctx context.Context, d desk, o options, run kubeRun) error {
 	if err != nil || answer != "설치 "+bundle.Digest {
 		return errors.New("변경 미승인. 설치하지 않았습니다")
 	}
-	return s.install(ctx, plan)
+	if err = s.roleInputs(ctx, admin); err != nil {
+		return err
+	}
+	return s.install(ctx, plan, admin)
 }
-func (s *initSession) install(ctx context.Context, plan []installResource) error {
+func (s *initSession) install(ctx context.Context, plan []installResource, admin string) error {
 	var ready int
 	var trusted, registered, verified bool
 	for _, r := range plan {
+		if r.kind == "Deployment" && r.part == "roleman" {
+			if err := s.roleInputs(ctx, admin); err != nil {
+				return err
+			}
+		}
 		if err := s.ensure(ctx, r); err != nil {
 			return fmt.Errorf("%s 미완료: %w. 원인을 해결하고 같은 묶음으로 다시 실행하세요", r.label(), err)
 		}
@@ -221,10 +233,10 @@ func (s *initSession) install(ctx context.Context, plan []installResource) error
 		}
 	}
 	facts := tm.NewContext()
-	facts.Set("init", obj{"ready": ready == 6, "trusted": trusted, "registered": registered, "verified": verified})
+	facts.Set("init", obj{"ready": ready == len(initComponents[3:]), "trusted": trusted, "registered": registered, "verified": verified})
 	score, _ := policy.CheckingInstallComplete(facts, nil)
 	if score <= 0 {
-		return errors.New("필수 6개 준비·신뢰·등록·실제 통신·방어·감사 검증 미완료")
+		return errors.New("필수 7개 준비·신뢰·등록·실제 통신·방어·감사 검증 미완료")
 	}
 	_, err := fmt.Fprintln(s.out, "비공개 필수 구성 설치와 검증을 마쳤습니다. 관리자 로그인과 외부 공개는 별도 절차입니다.")
 	return err

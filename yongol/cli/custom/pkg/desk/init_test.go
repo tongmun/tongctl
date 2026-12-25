@@ -30,6 +30,18 @@ func installKit(t *testing.T) *bundleKit {
 		workload := func(kind, ns, name string) {
 			c := obj{"name": name, "image": bundleTestImage(part), "imagePullPolicy": "Never", "securityContext": obj{"runAsNonRoot": true, "allowPrivilegeEscalation": false}, "resources": obj{"requests": obj{"cpu": "1m", "memory": "4Mi"}, "limits": obj{"cpu": "100m", "memory": "32Mi"}}}
 			spec := obj{"template": obj{"spec": obj{"containers": []any{c}}}}
+			pod := child(spec, "template", "spec")
+			if name == "roleman" {
+				pod["volumes"] = []any{obj{"secret": obj{"secretName": "roleman-tls"}}, obj{"secret": obj{"secretName": "roleman-db"}}}
+				c["env"] = []any{obj{"name": "ROLEMAN_ADMIN_EMAILS", "valueFrom": obj{"configMapKeyRef": obj{"name": "roleman-access", "key": "admin-emails"}}}, obj{"name": "ROLEMAN_BOOTSTRAP_TRMAN", "valueFrom": obj{"configMapKeyRef": obj{"name": "roleman-access", "key": "bootstrap-trman"}}}}
+				for n, port := range map[string]int{"roleman": 8443, "roleman-web": 8080} {
+					add(obj{"kind": "Service", "apiVersion": "v1", "metadata": obj{"namespace": "roleman", "name": n}, "spec": obj{"ports": []any{obj{"port": port}}}})
+				}
+			}
+			if name == "tongmun" {
+				pod["volumes"] = []any{obj{"secret": obj{"secretName": "tongmun-roleman-tls"}}, obj{"configMap": obj{"name": "tongmun-roleman-routes"}}}
+				c["env"] = []any{obj{"name": "TONGMUN_ROLEMAN_URL", "value": "https://roleman.roleman.svc:8443/v1/authorize"}, obj{"name": "TONGMUN_ROLEMAN_ROUTES", "value": "/routes"}}
+			}
 			if kind != "Job" {
 				spec["replicas"] = 1
 				c["readinessProbe"] = obj{"tcpSocket": obj{"port": 8443}}
@@ -63,6 +75,7 @@ type simKube struct {
 	created []string
 	stop    string
 	blocked bool
+	missing string
 	calls   int
 }
 
@@ -79,8 +92,27 @@ func (m *simKube) run(ctx context.Context, data []byte, args ...string) ([]byte,
 	case "version":
 		return []byte("{\"serverVersion\":{\"gitVersion\":\"v1.34.0+k3s1\"}}"), nil
 	case "get":
+		if args[2] == m.missing {
+			return nil, nil
+		}
 		if args[2] == "kube-system" {
 			return []byte("uid-123"), nil
+		}
+		if args[2] == "roleman-access" {
+			return json.Marshal(obj{"data": obj{"admin-emails": "owner@example.org", "bootstrap-trman": "true"}})
+		}
+		if args[2] == "tongmun-roleman-routes" {
+			files := obj{}
+			for service, paths := range requiredRoutes {
+				var ops []obj
+				for path, id := range paths {
+					method, uri, _ := strings.Cut(path, " ")
+					ops = append(ops, obj{"method": method, "path": uri, "operation_id": id})
+				}
+				data, _ := json.Marshal(obj{"schema": "yongol-authz/v1", "service": service, "operations": ops})
+				files[service+".json"] = string(data)
+			}
+			return json.Marshal(obj{"data": files})
 		}
 		if args[1] == "secret" {
 			if !slices.Contains(args, "name") {
@@ -161,6 +193,14 @@ func TestInitApprovalResumeAndFreshEvidence(t *testing.T) {
 	if out, err := runInstall(t, k, m, admin, approve); err != nil || !strings.Contains(out, "마쳤습니다") {
 		t.Fatal("resume", err)
 	}
+	var previous = -1
+	for _, name := range []string{"job/trust-bootstrap", "job/sql-bootstrap", "deployment/msgman", "deployment/roleman", "deployment/tongmun"} {
+		index := slices.Index(m.created, name)
+		if index <= previous {
+			t.Fatalf("initialization order for %s", name)
+		}
+		previous = index
+	}
 	n := len(m.created)
 	if _, err := runInstall(t, k, m, admin, approve); err != nil || len(m.created) != n+1 || !strings.Contains(m.created[n], "verify-bootstrap-") {
 		t.Fatal("idempotency", err)
@@ -179,6 +219,15 @@ func TestInitNoHostChanges(t *testing.T) {
 }
 func TestInitRejectsIncompleteOrExposed(t *testing.T) {
 	for i, modify := range []func(*bundleKit){
+		func(k *bundleKit) {
+			k.files["roleman"] = strings.Replace(k.files["roleman"], "roleman-web", "other", 1)
+		},
+		func(k *bundleKit) {
+			k.files["roleman"] = strings.Replace(k.files["roleman"], "bootstrap-trman", "other", 1)
+		},
+		func(k *bundleKit) {
+			k.files["tongmun"] = strings.Replace(k.files["tongmun"], "tongmun-roleman-tls", "other", 1)
+		},
 		func(k *bundleKit) {
 			k.files["msgman"] = strings.ReplaceAll(k.files["msgman"], "\"replicas\":1", "\"replicas\":2")
 		},
@@ -215,5 +264,21 @@ func TestInitPreservesCertificate(t *testing.T) {
 	r := installResource{kind: "Certificate", name: "tls", ns: "tongmun", data: obj{"spec": obj{"secretName": "preserved"}}}
 	if err := s.ensure(t.Context(), r); err == nil || m.calls != 0 {
 		t.Fatal(err)
+	}
+}
+
+func TestInitRolemanPrerequisites(t *testing.T) {
+	k := installKit(t)
+	k.write(t)
+	b, err := readBundle(k.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, missing := range []string{"roleman-tls", "roleman-db", "tongmun-roleman-tls", "roleman-access", "tongmun-roleman-routes"} {
+		m := &simKube{t: t, missing: missing, items: map[string]obj{}}
+		_, err := runInstall(t, k, m, "owner@example.org", "uid-123\n설치 "+b.Digest+"\n")
+		if err == nil || m.calls != 0 || !strings.Contains(err.Error(), missing) {
+			t.Fatalf("%s: %v", missing, err)
+		}
 	}
 }
