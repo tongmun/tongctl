@@ -25,13 +25,13 @@
 ### 키 받기
 
 ```sh
-tongctl login --server https://tongmun.example.org:8444 --name claude-desk \
+tongctl login --server https://jw.tongmun.com --name claude-desk \
   --publish git.status.requested --subscribe pushman-office.status
 ```
 
 ```text
 브라우저에서 아래 주소를 열어 로그인하고, 확인 코드가 같은지 본 뒤 허락하세요.
-  주소: https://tongmun.example.org:8444/approve?code=BCDF-GHJK
+  주소: https://jw.tongmun.com/v1/login?user_code=BCDF-GHJK
   확인 코드: BCDF-GHJK
   키 이름: claude-desk
 허락을 기다립니다…
@@ -135,7 +135,7 @@ tongctl whoami --json
 ```
 
 ```json
-{"name":"claude-desk","profile":"default","publish":["git.status.requested"],"server":"https://tongmun.example.org:8444","subscribe":["pushman-office.status"]}
+{"name":"claude-desk","profile":"default","publish":["git.status.requested"],"server":"https://jw.tongmun.com","subscribe":["pushman-office.status"]}
 ```
 
 ## 키 파일과 프로필

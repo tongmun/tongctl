@@ -14,7 +14,7 @@ commands:
       허락을 확인하면 키를 사용자 홈의 .tongmun/credentials.json에 프로필 이름으로 저장한다.
       키 값은 화면에 내지 않는다. 같은 프로필이 있으면 새 키로 바꾼다.
     flags:
-      - {name: server, type: string, default: "", summary: "통문의 https 주소. 예: https://tongmun.example.org:8443"}
+      - {name: server, type: string, default: "", summary: "통문의 https 주소. 예: https://jw.tongmun.com"}
       - {name: name, type: string, default: "", summary: "이 키의 이름. 통문 기록에 발행자로 남는다"}
       - {name: publish, type: string, default: "", summary: "발행할 주제. 여럿이면 쉼표로 나눈다"}
       - {name: subscribe, type: string, default: "", summary: "받을 주제. 여럿이면 쉼표로 나눈다"}
