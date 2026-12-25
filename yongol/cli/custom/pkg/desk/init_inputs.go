@@ -66,7 +66,7 @@ func makeInputs(admin string) (initMaterial, error) {
 	keys["ConfigMap/tongmun/tongmun-web-ca"] = map[string][]byte{"ca.crt": keys["tongmun/tongmun-issuer-ca"]["tls.crt"]}
 	keys["ConfigMap/roleman/roleman-access"] = map[string][]byte{"admin-emails": []byte(admin), "bootstrap-trman": []byte("true")}
 	keys["msgman/msgman-admins"] = map[string][]byte{"emails": []byte(admin)}
-	keys["tongmun/tongmun-login"] = map[string][]byte{"TONGMUN_OIDC_REDIRECT_URL": []byte("https://localhost/v1/login"), "TONGMUN_OIDC_ALLOWED_EMAILS": []byte(admin)}
+	keys["tongmun/tongmun-login"] = map[string][]byte{"TONGMUN_OIDC_REDIRECT_URL": []byte("https://bootstrap.tongmun.invalid/v1/login"), "TONGMUN_OIDC_ALLOWED_EMAILS": []byte(admin)}
 	var apps []obj
 	for _, a := range [][4]string{{"front", "FrontMan", "MAN", "frontman.frontman.svc:8080"}, {"roleman", "RoleMan", "MAN", "roleman-web.roleman.svc:8080"}, {"trman", "TRMan", "MAN", "trman.trman.svc:8080"}} {
 		apps = append(apps, obj{"name": a[0], "title": a[1], "group": a[2], "origin": "http://" + a[3], "emails": []string{admin}})

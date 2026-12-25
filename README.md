@@ -150,7 +150,7 @@ tongctl init admin@example.org --bundle ./bundle
 1. 비공개 네임스페이스와 전용 PostgreSQL 역할·암호, 내부 CA·TLS 인증서, RoleMan 관리자 입력과 서비스별 신뢰 자료를 준비한다. 비밀은 실행 중 메모리에서 생성해 Kubernetes Secret으로 직접 전달한다. PostgreSQL 초기화 스크립트가 있는 Secret도 관리자만 읽을 수 있도록 보호한다.
 2. PostgreSQL, cert-manager, 네임스페이스별 Issuer·Certificate와 신뢰 등록 Job을 준비한다. 공개 인증서에서 확인한 통문 위임 지문만 MsgMan에 고정한다. 승인된 최초 신원은 front·auditman 각 90일, verify-bootstrap 1시간이며 파일 권한은 없다. 이미 만료되거나 회수한 권한은 재실행으로 되살리지 않는다.
 3. SQL 등록 이후 7개 서비스를 준비하고 매번 새 검증 Job으로 GateMan 경유 로그인 비활성 응답과 미인증 요청 차단, MsgMan·AuditMan 지정 명령 왕복 및 감사 상태 기록을 확인한다. 마지막에 각 서비스의 준비 상태를 다시 확인한다. 사전 준비 성공은 실제 관리자 인증이나 실사용 감사 완료를 뜻하지 않는다.
-4. Google 클라이언트 등록과 실제 MFA, 운영 감사 센서 및 외부 공개는 별도 절차다. 비공개 초기 설치판은 Google 자격을 발급하지 않으며 로그인을 닫아 둔다. 실제 관리자 접근과 실감사 증거가 필요한 검증 모드는 별도로 유지한다.
+4. Google 클라이언트 등록과 실제 MFA, 운영 감사 센서 및 외부 공개는 별도 절차다. 비공개 초기 설치판은 Google 자격을 발급하지 않으며 로그인을 닫아 둔다. 새 설치에서 GateMan과 통문의 초기 검증 전용 Host는 `bootstrap.tongmun.invalid`다. 이 이름을 외부 DNS나 Google OAuth에 등록하지 않는다. 기존 설치의 불변 Secret은 유지한다. 실제 관리자 접근과 실감사 증거가 필요한 검증 모드는 별도로 유지한다.
 
 재실행 시 같은 클러스터·관리자·묶음을 사용한다. Job 오류에는 해당 네임스페이스와 이름, Job 상태와 파드 종료 코드를 확인하는 조회 명령이 표시된다. 비밀이 포함될 수 있는 로그와 상태 메시지는 출력하지 않는다.
 

@@ -7,6 +7,18 @@ import (
 	"testing"
 )
 
+func TestInitPrivateRedirect(t *testing.T) {
+	inputs, err := makeInputs(wizardLocalAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := inputs["tongmun/tongmun-login"]
+	if string(login["TONGMUN_OIDC_REDIRECT_URL"]) != "https://bootstrap.tongmun.invalid/v1/login" ||
+		string(login["TONGMUN_OIDC_ALLOWED_EMAILS"]) != wizardLocalAdmin {
+		t.Fatal("비공개 설치용 Host 또는 관리자 불일치")
+	}
+}
+
 func TestNewInitTLS(t *testing.T) {
 	data, err := newInitTLS()
 	if err != nil || len(data) != 11 {
