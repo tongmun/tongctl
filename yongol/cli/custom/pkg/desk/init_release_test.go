@@ -58,10 +58,10 @@ func TestInitOfficialRelease(t *testing.T) {
 		s := initSession{desk: desk{out: &out, pause: func(context.Context, time.Duration) error { return errors.New("not ready") }}, reader: bufio.NewScanner(strings.NewReader("현재 컨텍스트\n" + answer))}
 		return s.automatic(t.Context(), options{"email": "owner@example.org"}, release, func() (bool, error) { t.Fatal("unexpected k3s"); return false, nil }, func() (kubeRun, error) { return m.run, nil })
 	}
-	if test("uid-123\n거절\n") == nil || m.calls != 0 {
+	if test("n\n") == nil || m.calls != 0 {
 		t.Fatal("unapproved")
 	}
-	approved := "uid-123\n설치 " + release.digest + "\n"
+	approved := "y\n"
 	if err := test(approved); err != nil {
 		t.Fatal(err)
 	}

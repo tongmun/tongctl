@@ -286,41 +286,81 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 		}
 	}
 	var out strings.Builder
-	fmt.Fprintf(&out, "%s %q 컨텍스트 %q 클러스터 UID %s\n묶음 SHA256 %s\n", family, v, s.current, s.uid, bundle.Digest)
+	if o.flag("verbose") {
+		fmt.Fprintf(&out, "%s %q 컨텍스트 %q 클러스터 UID %s\n묶음 SHA256 %s\n", family, v, s.current, s.uid, bundle.Digest)
+		for _, part := range bundle.Parts {
+			fmt.Fprintf(&out, "%s %s  %s\n", part.Name, part.Version, part.SHA256)
+			for _, img := range part.Images {
+				fmt.Fprintln(&out, " ", img)
+			}
+		}
+		for _, r := range plan {
+			fmt.Fprintln(&out, " ", r.label())
+		}
+		fmt.Fprintf(&out, "비공개 설치. 최초 관리자 %q. 기존 자원·권한·인증서 변경 및 자동 연장 금지.\n", admin)
+		fmt.Fprintln(&out, "Gmail과 Google Workspace 계정을 사용할 수 있습니다. 계정 소유는 Google 로그인에서 확인합니다.")
+		if managed {
+			fmt.Fprintln(&out, "새 설치에서는 PostgreSQL 역할·TLS·CA·불변 Secret을 생성합니다. Google 로그인·실감사·외부 공개는 별도입니다.")
+		}
+		fmt.Fprintln(&out, "RoleMan 빈 DB 최초 관리자만 route/front RootPage·FrontPage·FrontSlashPage·Home, route/roleman ManagePage·ReadState·SaveState, route/trman Catalog 허용. Change 제외.")
+		fmt.Fprintln(&out, "최초 승인만, 파일 권한 없음. front spiffe://tongmun.com/ns/frontman/sa/frontman 구독 decision.requested 90일")
+		fmt.Fprintln(&out, "auditman spiffe://tongmun.com/ns/auditman/sa/auditman 발행 audit.incident 구독 audit.observed 90일")
+		fmt.Fprintln(&out, "verify-bootstrap spiffe://tongmun.com/ns/tongmun/sa/verify-bootstrap 발행 audit.observed 구독 audit.incident 1시간")
+		fmt.Fprintln(&out, "누락 자원만 생성하고 기존 명세가 다르면 중단합니다. 현재 실행 검증용 Job은 매번 새로 만듭니다.")
+	}
+	var serverVersion string
 	for _, part := range bundle.Parts {
-		fmt.Fprintf(&out, "%s %s  %s\n", part.Name, part.Version, part.SHA256)
-		for _, img := range part.Images {
-			fmt.Fprintln(&out, " ", img)
+		if part.Name == "tongmun" {
+			serverVersion = part.Version
+			break
 		}
 	}
-	for _, r := range plan {
-		fmt.Fprintln(&out, " ", r.label())
+	target := "현재 컨텍스트"
+	if s.localServer {
+		target = "로컬 k3s"
 	}
-	fmt.Fprintf(&out, "비공개 설치. 최초 관리자 %q. 기존 자원·권한·인증서 변경 및 자동 연장 금지.\n", admin)
-	fmt.Fprintln(&out, "Gmail과 Google Workspace 계정을 사용할 수 있습니다. 계정 소유는 Google 로그인에서 확인합니다.")
-	if managed {
-		fmt.Fprintln(&out, "새 설치에서는 PostgreSQL 역할·TLS·CA·불변 Secret을 생성합니다. Google 로그인·실감사·외부 공개는 별도입니다.")
+	fmt.Fprintf(&out, "\n통문 v%s 비공개 설치\n", serverVersion)
+	fmt.Fprintf(&out, "설치 대상    %s %q (%s)\n", target, s.current, v)
+	fmt.Fprintf(&out, "최초 관리자  %s\n", admin)
+	fmt.Fprintf(&out, "설치 구성    %s\n", strings.Join(initComponents, ", "))
+	if _, local := o["bundle"]; local {
+		fmt.Fprintf(&out, "로컬 묶음    구성 파일 검증 완료. 승인 전에 배포자의 SHA256과 대조하세요.\n%s\n", bundle.Digest)
+	} else {
+		fmt.Fprintln(&out, "검증 결과    공식 릴리스 서명과 호환성 확인 완료")
 	}
-	fmt.Fprintln(&out, "RoleMan 빈 DB 최초 관리자만 route/front RootPage·FrontPage·FrontSlashPage·Home, route/roleman ManagePage·ReadState·SaveState, route/trman Catalog 허용. Change 제외.")
-	fmt.Fprintln(&out, "최초 승인만, 파일 권한 없음. front spiffe://tongmun.com/ns/frontman/sa/frontman 구독 decision.requested 90일")
-	fmt.Fprintln(&out, "auditman spiffe://tongmun.com/ns/auditman/sa/auditman 발행 audit.incident 구독 audit.observed 90일")
-	fmt.Fprintln(&out, "verify-bootstrap spiffe://tongmun.com/ns/tongmun/sa/verify-bootstrap 발행 audit.observed 구독 audit.incident 1시간")
-	fmt.Fprintln(&out, "누락 자원만 생성하고 기존 명세가 다르면 중단합니다. 현재 실행 검증용 Job은 매번 새로 만듭니다.")
+	if len(files) > 0 {
+		fmt.Fprintf(&out, "이미지       검증한 묶음 %d개를 승인 후 가져옵니다.\n", len(files))
+	} else if len(archives) > 0 {
+		fmt.Fprintln(&out, "각 노드에 이미지를 미리 준비하세요. 이미지 목록은 --verbose로 확인하세요.")
+	}
+	fmt.Fprintln(&out, "기존 자원은 유지합니다. Google 로그인 설정과 외부 공개는 별도입니다.")
+	if !o.flag("verbose") {
+		fmt.Fprintln(&out, "상세 설치 계획은 --verbose로 확인할 수 있습니다.")
+	}
 	if _, err = io.WriteString(s.out, out.String()); err != nil {
 		return err
 	}
-	if len(files) > 0 {
-		fmt.Fprintf(s.out, "승인하면 로컬 k3s에 검증한 OCI 묶음 %d개를 가져옵니다.\n", len(files))
-	} else if len(archives) > 0 {
-		fmt.Fprintln(s.out, "현재 컨텍스트를 선택했습니다. 각 노드에 위 이미지가 준비되어 있어야 합니다.")
+	for {
+		answer, err := s.ask("설치를 진행하시겠습니까? [Y/n]")
+		if err != nil {
+			return err
+		}
+		switch strings.ToLower(answer) {
+		case "", "y", "yes":
+		case "n", "no":
+			return errors.New("설치를 취소했습니다. 변경하지 않았습니다")
+		default:
+			fmt.Fprintln(s.out, "계속하려면 Enter 또는 y, 취소하려면 n을 입력하세요.")
+			continue
+		}
+		break
 	}
-	answer, err := s.ask("대상 확인을 위해 위 클러스터 UID를 입력하세요")
-	if err != nil || answer != s.uid {
-		return errors.New("클러스터 선택 미확인. 변경하지 않았습니다")
+	uid, err := s.cluster(ctx)
+	if err != nil {
+		return err
 	}
-	answer, err = s.ask("독립적으로 확인한 묶음 지문과 변경 내용을 승인하면 '설치 <SHA256 전체>'를 입력하세요")
-	if err != nil || answer != "설치 "+bundle.Digest {
-		return errors.New("변경 미승인. 설치하지 않았습니다")
+	if uid != s.uid {
+		return errors.New("설치 대상 클러스터가 변경되어 중단했습니다")
 	}
 	if len(files) > 0 {
 		if err = importImages(ctx, files); err != nil {

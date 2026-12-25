@@ -180,7 +180,7 @@ func TestInitGoogleEmail(t *testing.T) {
 	} {
 		m := &simKube{t: t, items: map[string]obj{}}
 		out, err := runInstall(t, k, m, input.arg, input.answer)
-		if err == nil || m.calls != 0 || strings.Contains(out, prompt) != input.ask || strings.Contains(out, "Google 로그인에서 확인합니다.") != input.valid {
+		if err == nil || m.calls != 0 || strings.Contains(out, prompt) != input.ask || strings.Contains(out, "Google 로그인 설정") != input.valid {
 			t.Fatal("Google 계정 안내 또는 승인 전 중단 불일치")
 		}
 	}
@@ -189,13 +189,10 @@ func TestInitGoogleEmail(t *testing.T) {
 func TestInitApprovalResumeAndFreshEvidence(t *testing.T) {
 	k := installKit(t)
 	k.write(t)
-	b, err := readBundle(k.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+
 	m := &simKube{t: t, items: map[string]obj{}}
 	admin := "owner@example.org"
-	approve := "uid-123\n설치 " + b.Digest + "\n"
+	approve := "\n"
 	for _, s := range []string{"", "no\n", "uid-123\nno\n"} {
 		if _, err := runInstall(t, k, m, admin, s); err == nil || m.calls != 0 {
 			t.Fatal("no consent", err)
@@ -291,13 +288,10 @@ func TestInitPreservesCertificate(t *testing.T) {
 func TestInitRolemanPrerequisites(t *testing.T) {
 	k := installKit(t)
 	k.write(t)
-	b, err := readBundle(k.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+
 	for _, missing := range []string{"roleman-tls", "roleman-db", "tongmun-roleman-tls", "roleman-access", "tongmun-roleman-routes"} {
 		m := &simKube{t: t, missing: missing, items: map[string]obj{}}
-		_, err := runInstall(t, k, m, "owner@example.org", "uid-123\n설치 "+b.Digest+"\n")
+		_, err := runInstall(t, k, m, "owner@example.org", "yes\n")
 		if err == nil || m.calls != 0 || !strings.Contains(err.Error(), missing) {
 			t.Fatalf("%s: %v", missing, err)
 		}
@@ -309,5 +303,36 @@ func TestInitRetryGuide(t *testing.T) {
 	err := startInstall(t.Context(), desk{in: strings.NewReader(""), out: &out}, options{"bundle": "./my files", "email": "a@example.org"}, nil)
 	if err == nil || !strings.Contains(out.String(), "tongctl init a@example.org --bundle './my files'") {
 		t.Fatal(out.String())
+	}
+}
+
+func TestInitConfirmation(t *testing.T) {
+	k := installKit(t)
+	k.write(t)
+	m := &simKube{t: t, items: map[string]obj{}}
+	const prompt = "설치를 진행하시겠습니까? [Y/n]"
+	for _, verbose := range []bool{false, true} {
+		var out bytes.Buffer
+		d := desk{in: strings.NewReader("wrong\nN\n"), out: &out}
+		err := startInstall(t.Context(), d, options{"email": "owner@example.org", "bundle": k.dir, "verbose": verbose}, m.run)
+		text := out.String()
+		if err == nil || !strings.Contains(err.Error(), "취소") || m.calls != 0 || strings.Count(text, prompt) != 2 || strings.Contains(text, "uid-123") != verbose || strings.Contains(text, "spiffe://") != verbose || !strings.Contains(text, "owner@example.org") || !strings.Contains(text, "msgman") || strings.Contains(text, "UID를 입력") || strings.Contains(text, "설치 <SHA256") {
+			t.Fatal("설치 확인 화면 불일치", verbose, err, text)
+		}
+	}
+	var out bytes.Buffer
+	seen := 0
+	check := func(ctx context.Context, data []byte, args ...string) ([]byte, error) {
+		if slices.Contains(args, "kube-system") {
+			seen++
+			if seen == 2 {
+				return []byte("changed-uid"), nil
+			}
+		}
+		return m.run(ctx, data, args...)
+	}
+	err := startInstall(t.Context(), desk{in: strings.NewReader("Y\n"), out: &out}, options{"email": "owner@example.org", "bundle": k.dir}, check)
+	if err == nil || !strings.Contains(err.Error(), "클러스터가 변경") || seen != 2 || m.calls != 0 || strings.Count(out.String(), prompt) != 1 {
+		t.Fatal("설치 승인 직후 대상 변경 검사 실패", err)
 	}
 }
