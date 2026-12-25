@@ -5,7 +5,11 @@ features:
     ops:
       - op: Init
         path: "tongctl init"
-        desc: 설치 대상과 묶음을 확인하고 승인을 받아 필수 구성만 비공개로 설치하고 검증한다.
+        desc: 로컬 또는 고급 설치를 선택하고 필수 구성을 검증한다.
+        public: true
+      - op: Mode
+        path: "tongctl mode"
+        desc: 현재 운영 모드를 확인하거나 로컬과 외부 접속 사이의 전환을 요청한다.
         public: true
       - op: Login
         path: "tongctl login"

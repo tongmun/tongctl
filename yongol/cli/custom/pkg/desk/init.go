@@ -66,6 +66,8 @@ func kubeCommand(path string, prefix, env []string) kubeRun {
 type initSession struct {
 	authenticate      func(context.Context) error
 	admin, onlyTarget string
+	previousPort      int
+	choice            modeChoice
 	desk
 	reader       *bufio.Scanner
 	run          kubeRun
@@ -88,7 +90,26 @@ func initialize(ctx context.Context, d desk, o options) error {
 		}
 	}
 	s.onlyTarget = detectTarget(ctx)
-	return s.automatic(ctx, o, newCatalog(), k3sAccess, localKube)
+	if o.str("email") == "" && !o.flag("json") && o.str("profile") == "" {
+		c, err := s.chooseMode(ctx, "")
+		if err != nil {
+			return err
+		}
+		s.choice = c
+		s.admin = c.admin
+		if c.mode == "remote" {
+			if err = s.remoteAWS(ctx, c.domain); err != nil {
+				return err
+			}
+		}
+	}
+	if err := s.automatic(ctx, o, newCatalog(), k3sAccess, localKube); err != nil {
+		return err
+	}
+	if s.choice.mode == "" {
+		return nil
+	}
+	return s.activate(ctx, s.choice, true)
 }
 func (s *initSession) ask(prompt string) (string, error) {
 	if _, err := fmt.Fprint(s.out, prompt+"\n> "); err != nil {
@@ -123,16 +144,7 @@ func (s *initSession) proposeK3s(o options) error {
 	}
 	guide := "아래 Google 계정을 통문의 최초 관리자로 등록합니다."
 	if o.str("email") == "" {
-		guide = `최초 관리자로 사용할 Google 계정의 이메일을 입력하세요.
-Gmail과 Google Workspace 계정을 사용할 수 있습니다.
-
-사용법
-tongctl init <Google 로그인 가능한 이메일>
-
-예시 (자신의 이메일로 바꿔서 실행하세요)
-tongctl init admin@example.com
-
-이메일을 나중에 입력하려면 아래 명령을 실행하세요.`
+		guide = `로컬 설치는 이메일 없이 시작합니다. 고급 설치를 선택하면 Google 계정을 입력합니다.`
 	}
 	_, err := fmt.Fprintf(s.out, `[!] 사용할 Kubernetes 도구 또는 컨텍스트를 찾지 못했습니다.
 
@@ -321,7 +333,11 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	}
 	fmt.Fprintf(&out, "\n통문 v%s 비공개 설치\n", serverVersion)
 	fmt.Fprintf(&out, "설치 대상    %s %q (%s)\n", target, s.current, v)
-	fmt.Fprintf(&out, "최초 관리자  %s\n", admin)
+	if s.choice.mode == "local" {
+		fmt.Fprintf(&out, "로컬 접속    http://localhost:%d/ (로그인 생략)\n", s.choice.port)
+	} else {
+		fmt.Fprintf(&out, "최초 관리자  %s\n", admin)
+	}
 	fmt.Fprintf(&out, "설치 구성    %s\n", strings.Join(initComponents, ", "))
 	if _, local := o["bundle"]; local {
 		fmt.Fprintf(&out, "로컬 묶음    구성 파일 검증 완료. 승인 전에 배포자의 SHA256과 대조하세요.\n%s\n", bundle.Digest)
@@ -333,7 +349,9 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	} else if len(archives) > 0 {
 		fmt.Fprintln(&out, "각 노드에 이미지를 미리 준비하세요. 이미지 목록은 --verbose로 확인하세요.")
 	}
-	fmt.Fprintln(&out, "기존 자원은 유지합니다. Google 로그인 설정과 외부 공개는 별도입니다.")
+	if s.choice.mode == "" {
+		fmt.Fprintln(&out, "기존 자원은 유지합니다. Google 로그인 설정과 외부 공개는 별도입니다.")
+	}
 	if !o.flag("verbose") {
 		fmt.Fprintln(&out, "상세 설치 계획은 --verbose로 확인할 수 있습니다.")
 	}
@@ -427,6 +445,9 @@ func (s *initSession) install(ctx context.Context, plan []installResource, admin
 	score, _ := policy.CheckingInstallComplete(facts, nil)
 	if score <= 0 {
 		return errors.New("필수 7개 준비·신뢰·등록·실제 통신·방어·감사 검증 미완료")
+	}
+	if s.choice.mode != "" {
+		return nil
 	}
 	if bootstrap != "" {
 		_, err := fmt.Fprintln(s.out, "비공개 필수 구성 설치와 사전 준비 확인을 마쳤습니다. Google 로그인·실사용 감사·외부 공개는 완료되지 않았습니다.")

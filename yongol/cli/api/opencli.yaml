@@ -7,26 +7,41 @@ global:
 commands:
   "tongctl init":
     kind: action
-    summary: 설치 대상을 확인하고 통문의 필수 구성을 비공개로 준비한다.
+    summary: 로컬 또는 고급 설치를 선택해 통문의 필수 구성을 준비한다.
     description: |
-      최초 관리자로 사용할 Google 계정의 이메일을 입력한다.
-      Gmail과 Google Workspace 계정을 사용할 수 있다. 계정 소유는 Google 로그인에서 확인한다.
-      각 저장소에서 서명된 v0.0.1 설치판을 확인한다. 로컬 k3s에서는 승인 후 이미지도 가져온다.
-      tongctl init admin@example.org
-
-      이메일을 생략하면 대화형으로 묻는다.
       tongctl init
+      기본값은 로컬 설치다. 포트 입력에서 Enter를 누르면 http://localhost:18080/을 사용한다.
+      로컬 화면은 로그인 없이 열리므로 본인만 쓰는 신뢰할 수 있는 PC에서 사용한다.
+      고급 설치는 Google 관리자 이메일, 도메인과 AWS 설정을 확인한다.
+
+      기존 비공개 설치는 Google 로그인 가능한 관리자 이메일을 직접 지정한다.
+      tongctl init admin@example.org
 
       오프라인에서는 기존 kubectl 컨텍스트와 직접 지정한 묶음을 사용한다.
       tongctl init admin@example.org --bundle ./bundle
 
-      인증서와 데이터를 보존하며, 중단되면 같은 관리자와 묶음으로 다시 실행한다.
+      설치 후 운영 모드는 tongctl mode로 확인한다.
     args:
       - {name: email, type: string, required: false, summary: "최초 관리자로 사용할 Google 계정 이메일"}
     flags:
       - {name: bundle, type: string, summary: "로컬 묶음 경로. 생략하면 공식 묶음을 사용한다"}
       - {name: verbose, type: boolean, default: false, summary: "클러스터 UID, 묶음 지문, 이미지, 권한과 자원 목록을 표시한다"}
     x-tangdown: Init
+  "tongctl mode":
+    kind: action
+    summary: 통문 운영 모드를 확인하거나 전환한다.
+    description: |
+      tongctl mode
+      현재 운영 모드와 접속 정보를 확인한다.
+
+      tongctl mode local
+      이 PC에서만 사용할 로컬 화면을 준비한다. AWS 자원은 삭제하지 않는다.
+
+      tongctl mode remote
+      외부 접속에 필요한 도메인과 AWS 설정을 점검한다.
+    args:
+      - {name: target, type: string, required: false, choices: [{value: local}, {value: remote}], summary: "local 또는 remote. 생략하면 현재 모드를 조회한다"}
+    x-tangdown: Mode
   "tongctl login":
     kind: action
     summary: 통문에 키 발급을 청하고, 사람이 브라우저에서 허락하면 키를 키 파일에 저장한다.

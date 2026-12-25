@@ -230,7 +230,7 @@ func TestInitApprovalResumeAndFreshEvidence(t *testing.T) {
 func TestInitNoHostChanges(t *testing.T) {
 	for _, input := range []string{"", "k3s 검토\n"} {
 		var output bytes.Buffer
-		if err := startInstall(t.Context(), desk{in: strings.NewReader(input), out: &output}, nil, nil); err == nil || !strings.Contains(output.String(), "\ntongctl init <Google 로그인 가능한 이메일>\n") || !strings.Contains(output.String(), "\ntongctl init admin@example.com\n") || !strings.Contains(output.String(), "\ncurl -fsSL https://get.k3s.io | sudo sh -s - server --disable=traefik --node-name=tongmun\n") {
+		if err := startInstall(t.Context(), desk{in: strings.NewReader(input), out: &output}, nil, nil); err == nil || !strings.Contains(output.String(), "\ntongctl init\n") || !strings.Contains(output.String(), "로컬 설치는 이메일 없이") || !strings.Contains(output.String(), "\ncurl -fsSL https://get.k3s.io | sudo sh -s - server --disable=traefik --node-name=tongmun\n") {
 			t.Fatal(err)
 		}
 	}

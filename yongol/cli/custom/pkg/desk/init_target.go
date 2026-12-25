@@ -59,6 +59,12 @@ func (s *initSession) automatic(ctx context.Context, o options, source installSo
 	if err := s.readAdmin(o); err != nil {
 		return err
 	}
+	if err := s.selectCluster(ctx, o, access, current); err != nil {
+		return err
+	}
+	return s.prepareInstall(ctx, o, source)
+}
+func (s *initSession) selectCluster(ctx context.Context, o options, access func() (bool, error), current func() (kubeRun, error)) error {
 	target := s.onlyTarget
 	if target != "" {
 		fmt.Fprintln(s.out, "설치 대상 자동 선택 · "+target)
@@ -102,7 +108,7 @@ func (s *initSession) automatic(ctx context.Context, o options, source installSo
 	default:
 		return errors.New("설치 대상을 선택하지 않았습니다")
 	}
-	return s.prepareInstall(ctx, o, source)
+	return nil
 }
 
 func validateSudo(ctx context.Context) error {
