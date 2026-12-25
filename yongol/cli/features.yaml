@@ -5,7 +5,7 @@ features:
     ops:
       - op: Init
         path: "tongctl init"
-        desc: 로컬 또는 고급 설치를 선택하고 필수 구성을 검증한다.
+        desc: 새 Linux에서는 동의를 받아 k3s를 준비하고 로컬 또는 고급 설치를 선택해 필수 구성을 검증한다.
         public: true
       - op: Mode
         path: "tongctl mode"

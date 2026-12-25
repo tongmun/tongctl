@@ -134,7 +134,7 @@ func TestInitTargetAndCopyLines(t *testing.T) {
 		if err == nil || s.run != nil {
 			t.Fatal("unapproved")
 		}
-		if input == "로컬 k3s\n" && (!strings.Contains(out.String(), "\ncurl -fsSL ") || !strings.Contains(out.String(), "\ntongctl init owner@example.org\n") || strings.Contains(out.String(), "sudo install")) {
+		if input == "로컬 k3s\n" && (strings.Contains(out.String(), "sudo sh") || !strings.Contains(out.String(), "\ntongctl init owner@example.org\n") || strings.Contains(out.String(), "sudo install")) {
 			t.Fatal("copy lines")
 		}
 	}

@@ -10,6 +10,8 @@ commands:
     summary: 로컬 또는 고급 설치를 선택해 통문의 필수 구성을 준비한다.
     description: |
       tongctl init
+      새 Linux 환경에 Kubernetes가 없으면 동의를 받아 공식 k3s 스크립트를 검증하고 설치한다.
+      노드가 Ready 상태가 되면 통문 설치를 계속한다. 기존 설치나 --bundle에는 적용하지 않는다.
       기본값은 로컬 설치다. 포트 입력에서 Enter를 누르면 http://localhost:18080/을 사용한다.
       로컬 화면은 로그인 없이 열리므로 본인만 쓰는 신뢰할 수 있는 PC에서 사용한다.
       고급 설치는 Google 관리자 이메일, 도메인과 AWS 설정을 확인한다.

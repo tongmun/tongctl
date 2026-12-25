@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/mail"
-	"os"
 	"os/exec"
 	"reflect"
 	"slices"
@@ -84,12 +83,9 @@ func initialize(ctx context.Context, d desk, o options) error {
 		return startInstall(ctx, d, o, run)
 	}
 	s := &initSession{desk: d, reader: bufio.NewScanner(d.in)}
-	if _, err := os.Stat(k3sBinary); errors.Is(err, os.ErrNotExist) && !o.flag("json") && o.str("profile") == "" {
-		if _, e := localKube(); errors.Is(e, exec.ErrNotFound) {
-			return s.proposeK3s(o)
-		}
+	if err := s.prepareTarget(ctx, o); err != nil {
+		return err
 	}
-	s.onlyTarget = detectTarget(ctx)
 	if o.str("email") == "" && !o.flag("json") && o.str("profile") == "" {
 		c, err := s.chooseMode(ctx, "")
 		if err != nil {
@@ -120,6 +116,24 @@ func (s *initSession) ask(prompt string) (string, error) {
 	}
 	return strings.TrimSpace(s.reader.Text()), nil
 }
+func (s *initSession) confirmSetup(prompt string) error {
+	for {
+		answer, err := s.ask(prompt + " [Y/n]")
+		if err != nil {
+			return err
+		}
+		switch strings.ToLower(answer) {
+		case "", "y", "yes":
+		case "n", "no":
+			return errors.New("설치를 취소했습니다")
+		default:
+			fmt.Fprintln(s.out, "계속하려면 Enter 또는 y, 취소하려면 n을 입력하세요.")
+			continue
+		}
+		return nil
+	}
+}
+
 func (s *initSession) proposeK3s(o options) error {
 	retry := "tongctl init"
 	for _, key := range []string{"email", "bundle"} {
@@ -148,14 +162,8 @@ func (s *initSession) proposeK3s(o options) error {
 	}
 	_, err := fmt.Fprintf(s.out, `[!] 사용할 Kubernetes 도구 또는 컨텍스트를 찾지 못했습니다.
 
-이미 클러스터가 있다면 설치를 건너뛰고 kubectl 접속 설정을 확인하세요.
-새 Linux 환경에서는 아래 명령을 한 단계씩 같은 터미널에서 실행하세요.
-
-━━━━━━━━━━ 1단계 · k3s 설치 ━━━━━━━━━━
-
-curl -fsSL https://get.k3s.io | sudo sh -s - server --disable=traefik --node-name=tongmun
-
-━━━━━━━━━━ 2단계 · 통문 설치 재개 ━━━━━━━━━━
+기존 클러스터의 접속 설정과 권한을 먼저 확인하세요.
+새 Linux 환경에서만 k3s 설치를 제안합니다. 기존 설정이 있으면 재설치하지 않습니다.
 
 %s
 
@@ -358,20 +366,8 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	if _, err = io.WriteString(s.out, out.String()); err != nil {
 		return err
 	}
-	for {
-		answer, err := s.ask("설치를 진행하시겠습니까? [Y/n]")
-		if err != nil {
-			return err
-		}
-		switch strings.ToLower(answer) {
-		case "", "y", "yes":
-		case "n", "no":
-			return errors.New("설치를 취소했습니다. 변경하지 않았습니다")
-		default:
-			fmt.Fprintln(s.out, "계속하려면 Enter 또는 y, 취소하려면 n을 입력하세요.")
-			continue
-		}
-		break
+	if err := s.confirmSetup("설치를 진행하시겠습니까?"); err != nil {
+		return err
 	}
 	uid, err := s.cluster(ctx)
 	if err != nil {
