@@ -23,9 +23,10 @@ import (
 
 // fake는 가짜 통문이다. 로그인과 whoami는 https로, 메시지는 같은 TLS 주소의 /ws에서 WebSocket으로 답한다(wire_test.go).
 type fake struct {
-	t   *testing.T
-	srv *httptest.Server
-	ca  string
+	onCommands http.HandlerFunc
+	t          *testing.T
+	srv        *httptest.Server
+	ca         string
 
 	mu       sync.Mutex
 	keys     map[string]*fakeKey // 키 해시 → 키
@@ -139,8 +140,10 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch route {
+	case "GET /api/office/commands", "GET /api/office/commands/totals":
+		f.onCommands(w, r)
 	case "GET /v1/whoami":
-		f.answer(w, identity{Name: k.name, Publish: k.publish, Subscribe: k.subscribe})
+		f.answer(w, identity{ActorKind: "frontier", Name: k.name, Publish: k.publish, Subscribe: k.subscribe})
 	case "POST /v1/messages", "GET /v1/deliveries", "POST /v1/deliveries/ack":
 		f.t.Error("메시지를 https 문으로 주고받았다")
 		f.refuse(w, 404, "not_found")
@@ -422,7 +425,7 @@ func TestWhoamiShowsTopicsNotKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		out := b.out.String()
-		if strings.Contains(out, b.key("default")) || strings.Contains(out, keyPrefix) || !strings.Contains(out, "desk") || !strings.Contains(out, "a") || !strings.Contains(out, "c") {
+		if strings.Contains(out, b.key("default")) || strings.Contains(out, keyPrefix) || !strings.Contains(out, "desk") || !strings.Contains(out, "frontier") || !strings.Contains(out, "a") || !strings.Contains(out, "c") {
 			t.Fatalf("출력: %q", out)
 		}
 	}

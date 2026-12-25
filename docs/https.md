@@ -1,8 +1,8 @@
 # 통문과 tongctl이 주고받는 규격 · 초안
 
-[통문 서버 명세](https://github.com/tongmun/tongmun)의 두 문을 쓴다. 로그인, 파일, `whoami`는 https로, 메시지는 wss로 주고받는다.
+[통문 서버 명세](https://github.com/tongmun/tongmun)의 두 문을 쓴다. 로그인, 파일, `whoami`, `commands`는 https로, 메시지는 wss로 주고받는다.
 
-https 요청과 응답의 정확한 모양은 [openapi.yaml](openapi.yaml)에 있다(OpenAPI 3.1.0, 용골 1.0.2의 `yongl openapi check` 통과). 이 문서는 그 밖의 약속을 적는다.
+통문 자체 `/v1/` 요청과 응답의 모양은 [openapi.yaml](openapi.yaml)에 있다(OpenAPI 3.1.0, 용골 1.0.2의 `yongl openapi check` 통과). 이 문서는 그 밖의 약속을 적는다.
 
 ## 문 둘
 
@@ -11,12 +11,21 @@ https 요청과 응답의 정확한 모양은 [openapi.yaml](openapi.yaml)에 �
 | wss `/ws` | 계속 붙어 있는 토문 | 상호 TLS |
 | wss `/ws` | `tongctl`의 발행, 받아 가기, 수신 확인 | 키(Bearer) |
 | https `/v1/` | `tongctl`의 로그인, 파일, `whoami` | 키(Bearer). 로그인은 키 없이 |
+| https `/api/{service}/commands` 및 하위 | 토문별 읽기 명령 | 키(Bearer)와 RoleMan 인가 |
 
-통문은 어느 문으로 들어왔든 똑같이 확인하고, 기록하고, 구독자에게 넘긴다. 명령 인터페이스는 따로 없다. 명령도 종류가 `command`인 발행이다. 승인된 주제만 발행·전달한다.
+`request`는 승인된 주제로 MsgMan에 메시지를 전달한다. `commands`는 통문이 해당 토문의 읽기 전용 HTTP 요청을 중계한다.
+
+## 토문별 읽기 명령
+
+- 목록은 `GET /api/{service}/commands`다. `CommandSet` 권한과 각 작업 권한을 확인한다. 응답은 `service`와 `commands` 배열로 구성한다. 항목은 최대 32개이며 `operationId`, `path`, `parameters`, `output` 네 필드를 갖는다. 작업 ID와 경로는 각각 중복을 허용하지 않는다.
+- 호출은 같은 서비스의 `GET /api/{service}/commands/{name}`에 한정한다. 경로와 작업 ID는 각 토문의 실제 OpenAPI가 기준이다. 실행 시 통문에서 권한을 다시 확인한다. CLI는 명령 목록의 경로에 주소나 쿼리를 직접 넣는 것을 허용하지 않는다.
+- `parameters`는 최대 8개 필수 쿼리 이름의 배열이다. `--args`는 4096바이트 이내 JSON 객체이며 값은 영숫자로 시작하고 영숫자와 점·밑줄·더하기·붙임표로 구성한 63자 이내의 식별자다.
+- `output`은 필드 1~32개의 이름과 유형을 선언한다. 응답은 필드가 정확히 일치하는 평면 객체다. `string`은 입력값과 같은 규칙에 빈 문자열도 허용하고 `integer`는 부호 있는 64비트 정수, `boolean`은 참거짓이다. `datetime`은 RFC 3339이며 `datetime?`에 한해 null을 허용한다.
+- 목록과 실행은 합쳐서 30초 이내에 끝나야 한다. 각각 HTTP 200, `application/json`, 64 KiB 이하만 받는다. 응답을 실행 파일이나 셸 명령으로 사용하지 않는다.
 
 ## 주소와 본문
 
-- 외부 기준 주소는 `https://jw.tongmun.com`이며 메시지 연결은 `wss://jw.tongmun.com/ws`를 쓴다. 자체 설치 주소는 `https://이름[:포트]` 형식이다. 평문 http는 없다. https의 경로는 모두 `/v1/`로 시작한다.
+- 외부 기준 주소는 `https://jw.tongmun.com`이며 메시지 연결은 `wss://jw.tongmun.com/ws`를 쓴다. 자체 설치 주소는 `https://이름[:포트]` 형식이다. 평문 http는 없다.
 - 파일 내용을 제외한 본문은 UTF-8 JSON 객체 하나다. 요청 본문은 1 MiB(1,048,576바이트)까지고, 넘으면 413이다. 큰 내용은 [파일 작업](#파일)으로 보낸다.
 - 응답을 다른 주소로 옮기지 않는다(3xx 없음). `tongctl`은 옮겨 가라는 응답을 따라가지 않는다.
 

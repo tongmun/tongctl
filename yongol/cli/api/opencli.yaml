@@ -1,5 +1,5 @@
 opencliVersion: 1.0.0-alpha.16
-info: {title: "tongctl", version: "0.1.0", binary: "tongctl", summary: "책상에서 통문(Tongmun)으로 메시지를 발행하고 받는다."}
+info: {title: "tongctl", version: "0.0.1", binary: "tongctl", summary: "책상에서 통문(Tongmun)으로 메시지를 발행하고 받는다."}
 global:
   flags:
     - {name: profile, type: string, default: "", alternativeSources: [{type: $ENV, property: TONGMUN_PROFILE}], summary: "키 파일에서 쓸 프로필 이름. 비우면 default"}
@@ -7,13 +7,24 @@ global:
 commands:
   "tongctl init":
     kind: action
-    summary: 현재 Kubernetes 클러스터에 비공개 통문 필수 구성을 준비한다.
+    summary: 설치 대상을 확인하고 통문의 필수 구성을 비공개로 준비한다.
     description: |
-      설치 묶음과 현재 컨텍스트를 검토한 뒤 표준 입력에서 변경을 승인한다.
-      인증서와 데이터를 보존하며, 중단되면 같은 묶음으로 다시 실행한다.
+      최초 관리자로 사용할 Google 계정의 이메일을 입력한다.
+      Gmail과 Google Workspace 계정을 사용할 수 있다. 계정 소유는 Google 로그인에서 확인한다.
+      공식 배포판은 버전과 지문이 고정된 묶음을 내려받는다.
+      tongctl init admin@example.org
+
+      이메일을 생략하면 대화형으로 묻는다.
+      tongctl init
+
+      오프라인에서는 기존 kubectl 컨텍스트와 직접 지정한 묶음을 사용한다.
+      tongctl init admin@example.org --bundle ./bundle
+
+      인증서와 데이터를 보존하며, 중단되면 같은 관리자와 묶음으로 다시 실행한다.
+    args:
+      - {name: email, type: string, required: false, summary: "최초 관리자로 사용할 Google 계정 이메일"}
     flags:
-      - {name: bundle, type: string, default: "", summary: "오프라인 설치 묶음의 디렉터리. 생략하면 묻는다"}
-      - {name: admin, type: string, default: "", summary: "최초 관리자 이메일. 생략하면 묻는다"}
+      - {name: bundle, type: string, summary: "로컬 묶음 경로. 생략하면 공식 묶음을 사용한다"}
     x-tangdown: Init
   "tongctl login":
     kind: action
@@ -92,6 +103,17 @@ commands:
       - {name: wait, type: integer, default: 0, summary: "쌓인 것이 없을 때 기다릴 초. 최대 600"}
       - {name: file-dir, type: string, default: "", summary: "메시지에 든 파일을 저장할 폴더"}
     x-tangdown: Receive
+  "tongctl commands":
+    kind: action
+    summary: 토문이 제공하는 읽기 명령을 확인하거나 그중 하나를 실행한다.
+    description: |
+      service에 지정한 토문의 허용된 명령 목록을 받아 JSON으로 낸다.
+      operation을 주면 목록과 입력을 대조한 뒤 해당 명령의 JSON 결과만 낸다.
+    flags:
+      - {name: service, type: string, summary: "명령 목록을 제공하는 토문 이름"}
+      - {name: operation, type: string, summary: "목록의 operationId. 생략하면 목록만 조회"}
+      - {name: args, type: string, summary: "명령의 필수 인자 전체를 담은 JSON 문자열 객체"}
+    x-tangdown: Commands
   "tongctl whoami":
     kind: action
     summary: 지금 어느 프로필의 어떤 키로 통문에 붙는지 통문에 물어 확인한다.

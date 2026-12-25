@@ -162,9 +162,30 @@ func runInstall(t *testing.T, k *bundleKit, m *simKube, admin, response string) 
 	t.Helper()
 	var out bytes.Buffer
 	d := desk{in: strings.NewReader(response), out: &out, pause: func(context.Context, time.Duration) error { return errors.New("not ready") }}
-	err := startInstall(t.Context(), d, options{"bundle": k.dir, "admin": admin}, m.run)
+	err := startInstall(t.Context(), d, options{"bundle": k.dir, "email": admin}, m.run)
 	return out.String(), err
 }
+func TestInitGoogleEmail(t *testing.T) {
+	k := installKit(t)
+	k.write(t)
+	const prompt = "최초 관리자로 사용할 Google 계정의 이메일을 입력하세요."
+	for _, input := range []struct {
+		arg, answer string
+		ask, valid  bool
+	}{
+		{"", "Owner@Example.org\n", true, true},
+		{"owner@example.org", "", false, true},
+		{"", "bad input\n", true, false},
+		{"nobody", "", false, false},
+	} {
+		m := &simKube{t: t, items: map[string]obj{}}
+		out, err := runInstall(t, k, m, input.arg, input.answer)
+		if err == nil || m.calls != 0 || strings.Contains(out, prompt) != input.ask || strings.Contains(out, "Google 로그인에서 확인합니다.") != input.valid {
+			t.Fatal("Google 계정 안내 또는 승인 전 중단 불일치")
+		}
+	}
+}
+
 func TestInitApprovalResumeAndFreshEvidence(t *testing.T) {
 	k := installKit(t)
 	k.write(t)
@@ -212,7 +233,7 @@ func TestInitApprovalResumeAndFreshEvidence(t *testing.T) {
 func TestInitNoHostChanges(t *testing.T) {
 	for _, input := range []string{"", "k3s 검토\n"} {
 		var output bytes.Buffer
-		if err := startInstall(t.Context(), desk{in: strings.NewReader(input), out: &output}, nil, nil); err == nil || !strings.Contains(output.String(), "k3s") {
+		if err := startInstall(t.Context(), desk{in: strings.NewReader(input), out: &output}, nil, nil); err == nil || !strings.Contains(output.String(), "\ntongctl init <Google 로그인 가능한 이메일>\n") || !strings.Contains(output.String(), "\ntongctl init admin@example.com\n") || !strings.Contains(output.String(), "\ncurl -fsSL https://get.k3s.io | sudo sh -s - server --disable=traefik --node-name=tongmun\n") {
 			t.Fatal(err)
 		}
 	}
@@ -280,5 +301,13 @@ func TestInitRolemanPrerequisites(t *testing.T) {
 		if err == nil || m.calls != 0 || !strings.Contains(err.Error(), missing) {
 			t.Fatalf("%s: %v", missing, err)
 		}
+	}
+}
+
+func TestInitRetryGuide(t *testing.T) {
+	var out bytes.Buffer
+	err := startInstall(t.Context(), desk{in: strings.NewReader(""), out: &out}, options{"bundle": "./my files", "email": "a@example.org"}, nil)
+	if err == nil || !strings.Contains(out.String(), "tongctl init a@example.org --bundle './my files'") {
+		t.Fatal(out.String())
 	}
 }

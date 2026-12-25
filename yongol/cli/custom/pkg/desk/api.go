@@ -21,7 +21,7 @@ const maxBody = 1 << 20
 
 var errTooLarge = errors.New("내용이 1 MiB를 넘어 보내지 않았습니다")
 
-const userAgent = "tongctl/0.1.0"
+const userAgent = "tongctl/0.0.1"
 
 type replyTo struct {
 	Publisher string `json:"publisher"`
@@ -52,6 +52,7 @@ type delivery struct {
 }
 
 type identity struct {
+	ActorKind string   `json:"actor_kind,omitempty"`
 	Name      string   `json:"name"`
 	Publish   []string `json:"publish"`
 	Subscribe []string `json:"subscribe"`

@@ -252,3 +252,60 @@ func TestReadBundleAllowsSchemaFieldNames(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPostgresTLSArguments(t *testing.T) {
+	args := make([]any, len(postgresTLSArgs))
+	for i, arg := range postgresTLSArgs {
+		args[i] = arg
+	}
+	for _, tc := range []struct {
+		name, part, container, image string
+		allow                        bool
+	}{
+		{"exact", "postgres", "postgres", "postgres", true},
+		{"wrong part", "trman", "postgres", "postgres", false},
+		{"other container", "postgres", "backup", "postgres", false},
+		{"other image", "postgres", "postgres", "frontman", false},
+		{"altered", "postgres", "postgres", "postgres", false},
+		{"extra", "postgres", "postgres", "postgres", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := append([]any{}, args...)
+			if tc.name == "altered" {
+				values[2] = "ssl=off"
+			}
+			if tc.name == "extra" {
+				values = append(values, "-c", "ssl=off")
+			}
+			s := bundleScan{part: &initPart{Name: tc.part}}
+			s.args("args", values, obj{"name": tc.container, "image": bundleTestImage(tc.image)})
+			if (len(s.errs) == 0) != tc.allow {
+				t.Fatal(s.errs)
+			}
+		})
+	}
+}
+
+func TestOfficialCertNames(t *testing.T) {
+	for _, tc := range []struct {
+		ns, name, kind string
+		ok             bool
+	}{
+		{"", "cert-manager-controller-approve:cert-manager-io", "ClusterRole", true},
+		{"", "cert-manager-webhook:subjectaccessreviews", "ClusterRoleBinding", true},
+		{"kube-system", "cert-manager:leaderelection", "RoleBinding", true},
+		{"cert-manager", "cert-manager-webhook:dynamic-serving", "Role", true},
+		{"cert-manager", "cert-manager:leaderelection", "Role", false},
+		{"kube-system", "cert-manager:other", "Role", false},
+		{"", "cert-manager-webhook:dynamic-serving", "ClusterRole", false},
+	} {
+		r := installResource{part: "cert-manager", kind: tc.kind, ns: tc.ns, name: tc.name, data: obj{"apiVersion": "rbac.authorization.k8s.io/v1"}}
+		if r.scoped() != tc.ok {
+			t.Fatal(tc)
+		}
+		r.part = "trman"
+		if r.scoped() {
+			t.Fatal("cert-manager only")
+		}
+	}
+}

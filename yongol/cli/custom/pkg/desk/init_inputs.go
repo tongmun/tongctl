@@ -1,0 +1,206 @@
+package desk
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+)
+
+type initMaterial map[string]map[string][]byte
+
+// 완성된 묶음만 자동 준비한다. 기존 수동 묶음의 사전 조건은 바꾸지 않는다.
+func managedInputs(plan []installResource) (bool, error) {
+	for _, r := range plan {
+		if r.label() == "tongmun/ConfigMap/tongmun-roleman-routes" {
+			return true, validateRoutes(child(r.data, "data"))
+		}
+	}
+	return false, nil
+}
+
+func makeInputs(admin string) (initMaterial, error) {
+	keys, err := newInitTLS()
+	if err != nil {
+		return nil, err
+	}
+	db, err := newInitPostgres()
+	if err != nil {
+		return nil, err
+	}
+	pg := keys["postgres/postgres-server-tls"]["ca.crt"]
+	for name, values := range db {
+		if values["pgpass"] != nil {
+			values["ca.crt"] = pg
+		}
+		keys[name] = values
+	}
+	for _, ns := range []string{"frontman", "msgman", "tongmun"} {
+		keys["ConfigMap/"+ns+"/"+ns+"-postgres-ca"] = map[string][]byte{"ca.crt": pg}
+	}
+	for _, ns := range []string{"frontman", "auditman", "tongmun"} {
+		keys["ConfigMap/"+ns+"/"+ns+"-msgman-ca"] = map[string][]byte{"ca.crt": keys["msgman/msgman-issuer-ca"]["tls.crt"]}
+	}
+	keys["ConfigMap/tongmun/verify-bootstrap-msgman-ca"] = keys["ConfigMap/tongmun/tongmun-msgman-ca"]
+	var clients []byte
+	for _, ref := range []string{"frontman/frontman-issuer-ca", "auditman/auditman-issuer-ca", "tongmun/tongmun-delegation-issuer-ca"} {
+		clients = append(clients, keys[ref]["tls.crt"]...)
+	}
+	clients = append(clients, keys["tongmun/verify-bootstrap-msgman"]["ca.crt"]...)
+	keys["ConfigMap/msgman/msgman-client-ca"] = map[string][]byte{"ca.crt": clients}
+	// 최초 기기용 인증서는 발급하지 않는다. 이 CA의 비밀키는 보관하지 않는다.
+	ca, err := newInitAuthority("tongmun-device", time.Now().UTC())
+	if err != nil {
+		return nil, errors.New("기기 신뢰 준비 실패")
+	}
+	keys["ConfigMap/tongmun/tongmun-client-ca"] = map[string][]byte{"client-ca.crt": ca.data["tls.crt"]}
+	keys["ConfigMap/tongmun/tongmun-web-ca"] = map[string][]byte{"ca.crt": keys["tongmun/tongmun-issuer-ca"]["tls.crt"]}
+	keys["ConfigMap/roleman/roleman-access"] = map[string][]byte{"admin-emails": []byte(admin), "bootstrap-trman": []byte("true")}
+	keys["msgman/msgman-admins"] = map[string][]byte{"emails": []byte(admin)}
+	keys["tongmun/tongmun-login"] = map[string][]byte{"TONGMUN_OIDC_REDIRECT_URL": []byte("https://jw.tongmun.com/v1/login"), "TONGMUN_OIDC_ALLOWED_EMAILS": []byte(admin)}
+	var apps []obj
+	for _, a := range [][4]string{{"front", "FrontMan", "MAN", "frontman.frontman.svc:8080"}, {"roleman", "RoleMan", "MAN", "roleman-web.roleman.svc:8080"}, {"trman", "TRMan", "MAN", "trman.trman.svc:8080"}} {
+		apps = append(apps, obj{"name": a[0], "title": a[1], "group": a[2], "origin": "http://" + a[3], "emails": []string{admin}})
+	}
+	services, err := json.Marshal(apps)
+	if err != nil {
+		return nil, err
+	}
+	keys["tongmun/tongmun-services"] = map[string][]byte{"services": services}
+	return keys, nil
+}
+
+func inputResource(key string) installResource {
+	kind := "Secret"
+	if strings.HasPrefix(key, "ConfigMap/") {
+		kind = "ConfigMap"
+		key = strings.TrimPrefix(key, "ConfigMap/")
+	}
+	ns, name, _ := strings.Cut(key, "/")
+	return installResource{kind: kind, ns: ns, name: name}
+}
+
+func bootstrapID(uid, admin, digest string) string {
+	sum := sha256.Sum256([]byte(uid + "\x00" + admin + "\x00" + digest))
+	return hex.EncodeToString(sum[:])
+}
+
+// 기존 비밀의 내용은 조회하지 않는다. 설치 단위와 불변성만 대조한다.
+func (s *initSession) inputExists(ctx context.Context, r installResource, id string) (bool, error) {
+	query := `go-template={{index .metadata.annotations "tongmun.com/init"}}:{{.immutable}}:{{if .metadata.deletionTimestamp}}deleting{{else}}live{{end}}`
+	value, err := s.call(ctx, nil, resourceArgs(r, "get", strings.ToLower(r.kind), r.name, "--ignore-not-found", "-o", query)...)
+	if err != nil {
+		return false, errors.New(r.label() + " 초기 자원 상태 확인 실패")
+	}
+	if len(value) == 0 {
+		return false, nil
+	}
+	if string(value) != id+":true:live" {
+		return false, errors.New(r.label() + " 기존 신뢰·권한 보존을 위해 중단")
+	}
+	return true, nil
+}
+
+func (s *initSession) createInput(ctx context.Context, r installResource, id string, data map[string][]byte) error {
+	uid, err := s.cluster(ctx)
+	if err != nil || uid != s.uid {
+		return errors.New("승인한 클러스터가 달라졌습니다")
+	}
+	fields := obj{}
+	for key, v := range data {
+		if len(v) == 0 {
+			return errors.New(r.label() + " 빈 초기값")
+		}
+		if r.kind == "ConfigMap" {
+			fields[key] = string(v)
+		} else {
+			fields[key] = base64.StdEncoding.EncodeToString(v)
+		}
+	}
+	item := obj{"apiVersion": "v1", "kind": r.kind, "metadata": obj{"name": r.name, "namespace": r.ns, "annotations": obj{"tongmun.com/init": id}}, "immutable": true, "data": fields}
+	if strings.HasSuffix(r.name, "-issuer-ca") {
+		item["type"] = "kubernetes.io/tls"
+	}
+	body, err := json.Marshal(item)
+	if err != nil {
+		return errors.New("초기값 직렬화 실패")
+	}
+	_, err = s.call(ctx, body, resourceArgs(r, "create", "-f", "-", "--validate=strict", "-o", "name")...)
+	if err != nil {
+		return errors.New(r.label() + " 생성 실패. 기존 초기값은 교체하지 않습니다")
+	}
+	return nil
+}
+
+func (s *initSession) provision(ctx context.Context, admin, id string) error {
+	inputs, err := makeInputs(admin)
+	if err != nil {
+		return err
+	}
+	names := slices.Sorted(maps.Keys(inputs))
+	var present int
+	for _, n := range names {
+		exists, err := s.inputExists(ctx, inputResource(n), id)
+		if err != nil {
+			return err
+		}
+		if exists {
+			present++
+		}
+	}
+	if present == len(names) {
+		return nil
+	}
+	if present != 0 {
+		return errors.New("일부만 있는 초기 신뢰 자료입니다. 기존 비밀과 다른 세대를 섞을 수 없습니다")
+	}
+	for _, n := range names {
+		if err = s.createInput(ctx, inputResource(n), id, inputs[n]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// cert-manager가 생성한 위임 공개 인증서만 읽는다. 비밀키를 CLI에 전달하지 않는다.
+func (s *initSession) pinGateway(ctx context.Context, id string) error {
+	get := func(name, field string) ([]byte, error) {
+		encoded, err := s.call(ctx, nil, "get", "secret", name, "--namespace", "tongmun", "-o", "jsonpath={.data."+field+"}")
+		if err != nil {
+			return nil, errors.New("위임 공개 인증서 조회 실패")
+		}
+		return base64.StdEncoding.DecodeString(string(encoded))
+	}
+	raw, e1 := get("tongmun-delegation-tls", `tls\.crt`)
+	ca, e2 := get("tongmun-delegation-issuer-ca", `tls\.crt`)
+	cert, rest := pem.Decode(raw)
+	roots := x509.NewCertPool()
+	invalid := errors.New("통문 위임 인증서 신뢰 검증 실패")
+	if e1 != nil || e2 != nil || cert == nil || cert.Type != "CERTIFICATE" || len(rest) != 0 || !roots.AppendCertsFromPEM(ca) {
+		return invalid
+	}
+	leaf, err := x509.ParseCertificate(cert.Bytes)
+	if err != nil || len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://tongmun.com/ns/tongmun/sa/tongmun" {
+		return invalid
+	}
+	if _, err = leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		return invalid
+	}
+	hash := fmt.Sprintf("%x", sha256.Sum256(cert.Bytes))
+	r := inputResource("msgman/msgman-gateway")
+	marker := bootstrapID(id, r.name, hash)
+	exists, err := s.inputExists(ctx, r, marker)
+	if err != nil || exists {
+		return err
+	}
+	return s.createInput(ctx, r, marker, map[string][]byte{"sha256": []byte(hash)})
+}

@@ -46,8 +46,23 @@ var resourceKinds = map[string]string{
 	"ValidatingWebhookConfiguration": "admissionregistration.k8s.io/v1", "MutatingWebhookConfiguration": "admissionregistration.k8s.io/v1",
 }
 
+// cert-manager v1.22.0의 공식 RBAC 이름만 콜론 예외로 다룬다.
+// 일반 자원 이름이나 Secret 참조의 검사는 완화하지 않는다.
+func (r installResource) officialCertRBAC() bool {
+	if r.part != "cert-manager" {
+		return false
+	}
+	switch r.kind {
+	case "ClusterRole", "ClusterRoleBinding":
+		return r.ns == "" && (r.name == "cert-manager-controller-approve:cert-manager-io" || r.name == "cert-manager-webhook:subjectaccessreviews")
+	case "Role", "RoleBinding":
+		return r.ns == "cert-manager" && r.name == "cert-manager-webhook:dynamic-serving" ||
+			r.ns == "kube-system" && (r.name == "cert-manager-cainjector:leaderelection" || r.name == "cert-manager:leaderelection")
+	}
+	return false
+}
 func (r installResource) scoped() bool {
-	if !initNames.MatchString(r.name) || len(r.name) > 253 || resourceKinds[r.kind] == "" || resourceKinds[r.kind] != word(r.data, "apiVersion") {
+	if (!initNames.MatchString(r.name) && !r.officialCertRBAC()) || len(r.name) > 253 || resourceKinds[r.kind] == "" || resourceKinds[r.kind] != word(r.data, "apiVersion") {
 		return false
 	}
 	cert := r.part == "cert-manager"

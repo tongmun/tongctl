@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"io"
 	"net/mail"
+	"os"
 	"os/exec"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	tm "github.com/tangine/tangine/go/pkg/tangine"
 	"tongctl/internal/tangdown/cli/services/policy"
@@ -33,10 +35,15 @@ func localKube() (kubeRun, error) {
 		}
 		prefix = []string{"kubectl"}
 	}
+	return kubeCommand(path, prefix, nil), nil
+}
+
+func kubeCommand(path string, prefix, env []string) kubeRun {
 	return func(ctx context.Context, data []byte, args ...string) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, path, append(prefix, args...)...)
+		cmd.Env = env
 		cmd.Stdin = bytes.NewReader(data)
 		cmd.Stderr = io.Discard
 		output, err := cmd.StdoutPipe()
@@ -53,19 +60,35 @@ func localKube() (kubeRun, error) {
 			return nil, errors.New("클러스터 응답 크기 또는 읽기 오류")
 		}
 		return buf, cmd.Wait()
-	}, nil
+	}
 }
 
 type initSession struct {
+	authenticate      func(context.Context) error
+	admin, onlyTarget string
 	desk
 	reader       *bufio.Scanner
 	run          kubeRun
 	current, uid string
+	localServer  bool
 }
 
 func initialize(ctx context.Context, d desk, o options) error {
-	run, _ := localKube()
-	return startInstall(ctx, d, o, run)
+	if _, explicit := o["bundle"]; explicit {
+		if o.str("bundle") == "" {
+			return errors.New("--bundle에는 로컬 설치 묶음 경로를 지정하세요")
+		}
+		run, _ := localKube()
+		return startInstall(ctx, d, o, run)
+	}
+	s := &initSession{desk: d, reader: bufio.NewScanner(d.in)}
+	if _, err := os.Stat(k3sBinary); errors.Is(err, os.ErrNotExist) && !o.flag("json") && o.str("profile") == "" {
+		if _, e := localKube(); errors.Is(e, exec.ErrNotFound) {
+			return s.proposeK3s(o)
+		}
+	}
+	s.onlyTarget = detectTarget(ctx)
+	return s.automatic(ctx, o, officialBundle{version: releaseBundleVersion, digest: releaseBundleDigest}, k3sAccess, localKube)
 }
 func (s *initSession) ask(prompt string) (string, error) {
 	if _, err := fmt.Fprint(s.out, prompt+"\n> "); err != nil {
@@ -76,12 +99,65 @@ func (s *initSession) ask(prompt string) (string, error) {
 	}
 	return strings.TrimSpace(s.reader.Text()), nil
 }
-func (s *initSession) proposeK3s() error {
-	answer, err := s.ask("사용 가능한 kubectl 또는 k3s 컨텍스트가 없습니다. 기존 클러스터 설정을 먼저 확인하세요. 새 호스트에 k3s 설치를 검토하려면 'k3s 검토'를 입력하세요")
-	if err != nil || answer != "k3s 검토" {
-		return errors.New("k3s 설치 미승인. 호스트를 변경하지 않았습니다")
+func (s *initSession) proposeK3s(o options) error {
+	retry := "tongctl init"
+	for _, key := range []string{"email", "bundle"} {
+		v := o.str(key)
+		if v == "" || strings.IndexFunc(v, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+			continue
+		}
+		if strings.HasPrefix(v, "-") || strings.Trim(v, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./@+-") != "" {
+			v = "'" + strings.ReplaceAll(v, "'", `'"'"'`) + "'"
+		}
+		if key == "email" {
+			if !strings.HasPrefix(o.str(key), "-") {
+				retry += " " + v
+			}
+			continue
+		}
+		sep := " "
+		if strings.HasPrefix(o.str(key), "-") {
+			sep = "="
+		}
+		retry += " --" + key + sep + v
 	}
-	return errors.New("운영자가 공식 k3s 설치 절차와 권한을 검토해 직접 설치한 뒤 컨텍스트를 지정하고 다시 실행하세요. 자동 설치는 하지 않습니다")
+	guide := "아래 Google 계정을 통문의 최초 관리자로 등록합니다."
+	if o.str("email") == "" {
+		guide = `최초 관리자로 사용할 Google 계정의 이메일을 입력하세요.
+Gmail과 Google Workspace 계정을 사용할 수 있습니다.
+
+사용법
+tongctl init <Google 로그인 가능한 이메일>
+
+예시 (자신의 이메일로 바꿔서 실행하세요)
+tongctl init admin@example.com
+
+이메일을 나중에 입력하려면 아래 명령을 실행하세요.`
+	}
+	_, err := fmt.Fprintf(s.out, `[!] 사용할 Kubernetes 도구 또는 컨텍스트를 찾지 못했습니다.
+
+이미 클러스터가 있다면 설치를 건너뛰고 kubectl 접속 설정을 확인하세요.
+새 Linux 환경에서는 아래 명령을 한 단계씩 같은 터미널에서 실행하세요.
+
+━━━━━━━━━━ 1단계 · k3s 설치 ━━━━━━━━━━
+
+curl -fsSL https://get.k3s.io | sudo sh -s - server --disable=traefik --node-name=tongmun
+
+━━━━━━━━━━ 2단계 · 통문 설치 재개 ━━━━━━━━━━
+
+%s
+
+%s
+
+설치 대상이 하나면 자동으로 선택합니다. 관리자 설정 파일은 복사하지 않습니다.
+--bundle을 지정하면 기존 kubectl 컨텍스트를 사용하므로 재실행 전에 접속 권한을 확인하세요.
+
+공식 설치 안내  https://docs.k3s.io/quick-start
+`, guide, retry)
+	if err != nil {
+		return err
+	}
+	return errors.New("자동 설치 없이 초기화를 중단했습니다")
 }
 func (s *initSession) call(ctx context.Context, data []byte, args ...string) ([]byte, error) {
 	head := []string{"--context", s.current, "--request-timeout=30s"}
@@ -95,21 +171,82 @@ func (s *initSession) cluster(ctx context.Context) (string, error) {
 	}
 	return uid, nil
 }
+func (s *initSession) readAdmin(o options) error {
+	if s.admin != "" {
+		return nil
+	}
+	var err error
+	admin := o.str("email")
+	if admin == "" {
+		admin, err = s.ask("최초 관리자로 사용할 Google 계정의 이메일을 입력하세요.")
+		if err != nil {
+			return err
+		}
+	}
+	addr, err := mail.ParseAddress(admin)
+	if err != nil || addr.Address != admin || len(admin) > 254 || strings.ContainsAny(admin, " ,;\r\n\t\\\"") {
+		return errors.New("최초 관리자로 사용할 Google 계정의 이메일 한 개를 확인하세요.")
+	}
+	s.admin = strings.ToLower(admin)
+	return nil
+}
 func startInstall(ctx context.Context, d desk, o options, run kubeRun) error {
 	if o.flag("json") || o.str("profile") != "" {
 		return errors.New("init은 현재 kubectl 컨텍스트와 대화형 승인만 사용합니다. --json 및 --profile을 빼세요")
 	}
 	s := &initSession{desk: d, reader: bufio.NewScanner(d.in), run: run}
+	return s.prepareInstall(ctx, o, officialBundle{})
+}
+
+func (s *initSession) prepareInstall(ctx context.Context, o options, source officialBundle) error {
+	run := s.run
 	if run == nil {
-		return s.proposeK3s()
+		return s.proposeK3s(o)
+	}
+	if err := s.readAdmin(o); err != nil {
+		return err
+	}
+	admin := s.admin
+	var bundle *initBundle
+	var err error
+	if _, local := o["bundle"]; local {
+		bundle, err = readBundle(o.str("bundle"))
+	} else {
+		if _, err = fmt.Fprintf(s.out, "공식 설치 묶음 %s%s\n고정 SHA256 %s\n", source.baseURL(), bundleRoot, source.digest); err != nil {
+			return err
+		}
+		bundle, err = source.download(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	plan, err := initPlan(bundle, admin)
+	if err != nil {
+		return err
+	}
+	managed, err := managedInputs(plan)
+	if err != nil {
+		return err
+	}
+	if s.authenticate != nil {
+		fmt.Fprintln(s.out, "설치 묶음 검증 완료. 로컬 k3s에 접근하려면 관리자 권한이 필요합니다.")
+		if err := s.authenticate(ctx); err != nil {
+			return err
+		}
 	}
 	raw, err := run(ctx, nil, "config", "current-context")
+	if s.localServer && (err != nil || len(bytes.TrimSpace(raw)) == 0) {
+		return errors.New(k3sConfig + "에서 로컬 k3s 컨텍스트를 확인하지 못했습니다. 다른 설정으로 전환하지 않습니다")
+	}
 	if err != nil {
+		if names, e := run(ctx, nil, "config", "get-contexts", "-o", "name"); e == nil && len(bytes.TrimSpace(names)) == 0 {
+			return s.proposeK3s(o)
+		}
 		return errors.New("현재 컨텍스트를 확인하지 못했습니다. 기존 kubectl 또는 k3s 설정과 권한을 확인하세요. 새 설치는 중단합니다")
 	}
 	s.current = strings.TrimSpace(string(raw))
 	if s.current == "" {
-		return s.proposeK3s()
+		return s.proposeK3s(o)
 	}
 	if len(s.current) > 256 || strings.ContainsAny(s.current, "\r\n\x00") {
 		return errors.New("잘못된 kubectl 컨텍스트 이름")
@@ -136,34 +273,10 @@ func startInstall(ctx context.Context, d desk, o options, run kubeRun) error {
 	if strings.Contains(v, "k3s") {
 		family = "k3s"
 	}
-	dir := o.str("bundle")
-	if dir == "" {
-		dir, err = s.ask("오프라인 설치 묶음 경로")
-		if err != nil {
+	if !managed {
+		if err = s.roleInputs(ctx, admin); err != nil {
 			return err
 		}
-	}
-	bundle, err := readBundle(dir)
-	if err != nil {
-		return err
-	}
-	admin := o.str("admin")
-	if admin == "" {
-		admin, err = s.ask("최초 관리자 이메일")
-		if err != nil {
-			return err
-		}
-	}
-	addr, err := mail.ParseAddress(admin)
-	if err != nil || addr.Address != admin || len(admin) > 254 || strings.ContainsAny(admin, " ,;\r\n\t\\\"") {
-		return errors.New("최초 관리자 이메일 한 개를 확인하세요")
-	}
-	plan, err := initPlan(bundle, admin)
-	if err != nil {
-		return err
-	}
-	if err = s.roleInputs(ctx, admin); err != nil {
-		return err
 	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "%s %q 컨텍스트 %q 클러스터 UID %s\n묶음 SHA256 %s\n", family, v, s.current, s.uid, bundle.Digest)
@@ -177,6 +290,10 @@ func startInstall(ctx context.Context, d desk, o options, run kubeRun) error {
 		fmt.Fprintln(&out, " ", r.label())
 	}
 	fmt.Fprintf(&out, "비공개 설치. 최초 관리자 %q. 기존 자원·권한·인증서 변경 및 자동 연장 금지.\n", admin)
+	fmt.Fprintln(&out, "Gmail과 Google Workspace 계정을 사용할 수 있습니다. 계정 소유는 Google 로그인에서 확인합니다.")
+	if managed {
+		fmt.Fprintln(&out, "새 설치에서는 PostgreSQL 역할·TLS·CA·불변 Secret을 생성합니다. Google 로그인·실감사·외부 공개는 별도입니다.")
+	}
 	fmt.Fprintln(&out, "RoleMan 빈 DB 최초 관리자만 route/front RootPage·FrontPage·FrontSlashPage·Home, route/roleman ManagePage·ReadState·SaveState, route/trman Catalog 허용. Change 제외.")
 	fmt.Fprintln(&out, "최초 승인만, 파일 권한 없음. front spiffe://tongmun.com/ns/frontman/sa/frontman 구독 decision.requested 90일")
 	fmt.Fprintln(&out, "auditman spiffe://tongmun.com/ns/auditman/sa/auditman 발행 audit.incident 구독 audit.observed 90일")
@@ -193,15 +310,31 @@ func startInstall(ctx context.Context, d desk, o options, run kubeRun) error {
 	if err != nil || answer != "설치 "+bundle.Digest {
 		return errors.New("변경 미승인. 설치하지 않았습니다")
 	}
+	if managed {
+		return s.install(ctx, plan, admin, bootstrapID(s.uid, admin, bundle.Digest))
+	}
 	if err = s.roleInputs(ctx, admin); err != nil {
 		return err
 	}
-	return s.install(ctx, plan, admin)
+	return s.install(ctx, plan, admin, "")
 }
-func (s *initSession) install(ctx context.Context, plan []installResource, admin string) error {
+func (s *initSession) install(ctx context.Context, plan []installResource, admin, bootstrap string) error {
 	var ready int
 	var trusted, registered, verified bool
+	var provisioned, pinned bool
 	for _, r := range plan {
+		if bootstrap != "" && !provisioned && r.phase > 0 {
+			if err := s.provision(ctx, admin, bootstrap); err != nil {
+				return err
+			}
+			provisioned = true
+		}
+		if bootstrap != "" && !pinned && r.phase > 9 {
+			if err := s.pinGateway(ctx, bootstrap); err != nil {
+				return err
+			}
+			pinned = true
+		}
 		if r.kind == "Deployment" && r.part == "roleman" {
 			if err := s.roleInputs(ctx, admin); err != nil {
 				return err
@@ -237,6 +370,10 @@ func (s *initSession) install(ctx context.Context, plan []installResource, admin
 	score, _ := policy.CheckingInstallComplete(facts, nil)
 	if score <= 0 {
 		return errors.New("필수 7개 준비·신뢰·등록·실제 통신·방어·감사 검증 미완료")
+	}
+	if bootstrap != "" {
+		_, err := fmt.Fprintln(s.out, "비공개 필수 구성 설치와 사전 준비 확인을 마쳤습니다. Google 로그인·실사용 감사·외부 공개는 완료되지 않았습니다.")
+		return err
 	}
 	_, err := fmt.Fprintln(s.out, "비공개 필수 구성 설치와 검증을 마쳤습니다. 관리자 로그인과 외부 공개는 별도 절차입니다.")
 	return err

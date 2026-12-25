@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Tongmun https door (draft)
-  version: "0.1.0"
+  version: "0.0.1"
   description: |
     이전 판의 초안이다. 메시지 전송에는 WSS /ws를 쓴다. 기존 메시지 HTTPS 경로는 503을 반환한다.
 security:
@@ -232,6 +232,7 @@ components:
       type: object
       required: [name, publish, subscribe]
       properties:
+        actor_kind: {type: string, enum: [tomun, frontier], description: 서버가 승인한 키 분류}
         name: {$ref: '#/components/schemas/Name'}
         publish:
           type: array

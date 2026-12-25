@@ -5,7 +5,7 @@ features:
     ops:
       - op: Init
         path: "tongctl init"
-        desc: 현재 클러스터를 확인하고 승인을 받아 필수 구성만 비공개로 설치하고 검증한다.
+        desc: 설치 대상과 묶음을 확인하고 승인을 받아 필수 구성만 비공개로 설치하고 검증한다.
         public: true
       - op: Login
         path: "tongctl login"
@@ -22,6 +22,10 @@ features:
       - op: Receive
         path: "tongctl receive"
         desc: 이 키 앞으로 쌓인 메시지를 받아 가고 수신을 확인한다.
+        public: true
+      - op: Commands
+        path: "tongctl commands"
+        desc: 토문이 제공하는 읽기 명령을 확인하거나 그중 하나를 실행한다.
         public: true
       - op: Whoami
         path: "tongctl whoami"

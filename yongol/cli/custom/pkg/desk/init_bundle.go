@@ -16,7 +16,7 @@ import (
 	"unicode/utf8"
 )
 
-// 설치묶음은 정해진 이름의 로컬 파일로만 읽는다. 오류에는 파일과 항목의 자리만 적고 내용은 적지 않는다.
+// 설치 묶음은 정해진 이름으로만 읽는다. 오류에는 파일과 항목의 자리만 적고 내용은 적지 않는다.
 
 const (
 	bundleRoot      = "init.json"
@@ -66,13 +66,29 @@ type initPart struct {
 func readBundle(dir string) (*initBundle, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, errors.New("설치묶음 폴더를 열 수 없습니다")
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("설치 묶음 경로 %q을 찾을 수 없습니다.\n배포 묶음을 압축 해제한 뒤 최상위 init.json이 있는 폴더를 --bundle로 지정하세요. 빈 폴더로는 설치할 수 없습니다.", dir)
+		}
+		return nil, fmt.Errorf("설치 묶음 폴더 %q을 열 수 없습니다. 경로와 읽기 권한을 확인하세요.", dir)
 	}
 	defer root.Close()
 
-	data, err := bundleFile(root, bundleRoot, bundleRootMax)
+	return decodeBundle(func(path string, limit int64) ([]byte, error) {
+		return bundleFile(root, path, limit)
+	}, "")
+}
+
+type bundleReader func(string, int64) ([]byte, error)
+
+func decodeBundle(read bundleReader, expected string) (*initBundle, error) {
+	data, err := read(bundleRoot, bundleRootMax)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", bundleRoot, err)
+	}
+	sum := sha256.Sum256(data)
+	digest := hex.EncodeToString(sum[:])
+	if expected != "" && digest != expected {
+		return nil, errors.New("init.json SHA-256이 실행 파일에 고정한 공식 지문과 다릅니다")
 	}
 	parts, err := bundleIndex(data)
 	if err != nil {
@@ -81,13 +97,12 @@ func readBundle(dir string) (*initBundle, error) {
 	var errs []error
 	seen := map[string]bool{}
 	for i := range parts {
-		errs = append(errs, parts[i].load(root, seen)...)
+		errs = append(errs, parts[i].load(read, seen)...)
 	}
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
-	sum := sha256.Sum256(data)
-	return &initBundle{Digest: hex.EncodeToString(sum[:]), Parts: parts}, nil
+	return &initBundle{Digest: digest, Parts: parts}, nil
 }
 
 // bundleFile은 심볼릭 링크를 거치지 않는 일반 파일을 크기 안에서 읽는다.
@@ -272,10 +287,10 @@ func bundleRef(v any) (string, bool) {
 }
 
 // load는 구성요소의 매니페스트를 해시로 확인한 뒤 읽는다. seen은 모든 구성요소에 걸쳐 겹친 리소스를 찾는다.
-func (p *initPart) load(root *os.Root, seen map[string]bool) []error {
+func (p *initPart) load(read bundleReader, seen map[string]bool) []error {
 	path := p.Name + "/k8s/init.json"
 	fail := func(err error) []error { return []error{fmt.Errorf("%s: %w", path, err)} }
-	data, err := bundleFile(root, path, bundlePartMax)
+	data, err := read(path, bundlePartMax)
 	if err != nil {
 		return fail(err)
 	}
@@ -438,7 +453,7 @@ func (s *bundleScan) containers(where string, v any) {
 		}
 		s.image(spot+".image", c["image"])
 		if args, ok := c["args"]; ok {
-			s.args(spot+".args", args)
+			s.args(spot+".args", args, c)
 		}
 		s.commands(spot, c)
 	}
@@ -463,10 +478,16 @@ func (s *bundleScan) commands(where string, v any) {
 	}
 }
 
-func (s *bundleScan) args(where string, v any) {
+// postgres 전용 고정 인자다. 다른 컨테이너나 스크립트, 임의 설정은 허용하지 않는다.
+var postgresTLSArgs = []string{"postgres", "-c", "ssl=on", "-c", "ssl_min_protocol_version=TLSv1.2", "-c", "ssl_cert_file=/run/postgres/tls/tls.crt", "-c", "ssl_key_file=/run/postgres/tls/tls.key", "-c", "hba_file=/run/postgres/access/pg_hba.conf", "-c", "password_encryption=scram-sha-256"}
+
+func (s *bundleScan) args(where string, v any, c obj) {
 	args, ok := v.([]any)
 	if !ok {
 		s.fail(where, "배열이어야 합니다")
+		return
+	}
+	if s.part.Name == "postgres" && word(c, "name") == "postgres" && strings.Contains(word(c, "image"), "/postgres@sha256:") && slices.EqualFunc(args, postgresTLSArgs, func(a any, want string) bool { return a == want }) {
 		return
 	}
 	if len(args) == 1 && args[0] == "serve" {

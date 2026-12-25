@@ -110,6 +110,9 @@ func Request(c tm.Context, b tm.Backing) error { return run(c, b, request) }
 // Receive는 쌓인 메시지를 받아 가고 수신을 확인한다.
 func Receive(c tm.Context, b tm.Backing) error { return run(c, b, receive) }
 
+// Commands는 토문이 선언한 읽기 명령을 조회한다.
+func Commands(c tm.Context, b tm.Backing) error { return run(c, b, commands) }
+
 // Whoami는 지금 쓰는 키가 누구인지 통문에 물어 확인한다.
 func Whoami(c tm.Context, b tm.Backing) error { return run(c, b, whoami) }
 
@@ -511,6 +514,11 @@ func whoami(ctx context.Context, d desk, o options) error {
 	if err != nil {
 		return err
 	}
+	switch who.ActorKind {
+	case "frontier", "tomun", "":
+	default:
+		return errors.New("통문의 키 분류가 잘못됐습니다")
+	}
 	if who.Publish == nil {
 		who.Publish = []string{}
 	}
@@ -519,10 +527,18 @@ func whoami(ctx context.Context, d desk, o options) error {
 	}
 	if o.flag("json") {
 		v := map[string]any{"profile": prof, "server": p.Server, "name": who.Name, "publish": who.Publish, "subscribe": who.Subscribe}
+		if who.ActorKind != "" {
+			v["actor_kind"] = who.ActorKind
+		}
 		if who.ExpiresAt != "" {
 			v["expires_at"] = who.ExpiresAt
 		}
 		return emit(d.out, v)
+	}
+	if who.ActorKind != "" {
+		if _, err = fmt.Fprintf(d.out, "키 분류: %s\n", who.ActorKind); err != nil {
+			return err
+		}
 	}
 	expires := who.ExpiresAt
 	if expires == "" {
@@ -534,10 +550,11 @@ func whoami(ctx context.Context, d desk, o options) error {
 
 // Funcs는 Tangdown 업무가 부르는 함수다.
 var Funcs = tm.Registry{
-	"Init":    {Fn: Init, Usage: "in: {request: object}\nout: {}\n"},
-	"Login":   {Fn: Login, Usage: "in: {request: object}\nout: {}\n"},
-	"Publish": {Fn: Publish, Usage: "in: {request: object}\nout: {}\n"},
-	"Request": {Fn: Request, Usage: "in: {request: object}\nout: {}\n"},
-	"Receive": {Fn: Receive, Usage: "in: {request: object}\nout: {}\n"},
-	"Whoami":  {Fn: Whoami, Usage: "in: {request: object}\nout: {}\n"},
+	"Init":     {Fn: Init, Usage: "in: {request: object}\nout: {}\n"},
+	"Login":    {Fn: Login, Usage: "in: {request: object}\nout: {}\n"},
+	"Publish":  {Fn: Publish, Usage: "in: {request: object}\nout: {}\n"},
+	"Request":  {Fn: Request, Usage: "in: {request: object}\nout: {}\n"},
+	"Receive":  {Fn: Receive, Usage: "in: {request: object}\nout: {}\n"},
+	"Commands": {Fn: Commands, Usage: "in: {request: object}\nout: {}\n"},
+	"Whoami":   {Fn: Whoami, Usage: "in: {request: object}\nout: {}\n"},
 }

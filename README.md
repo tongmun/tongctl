@@ -1,8 +1,10 @@
 # tongctl
 
+[![통문 설치판 v0.0.1](https://img.shields.io/badge/tongctl-v0.0.1-222222)](https://github.com/tongmun/tongctl/releases/tag/v0.0.1)
+
 `tongctl`은 책상에서 [통문(Tongmun)](https://github.com/tongmun/tongmun)으로 메시지를 발행하고 받는 명령이다. 프론티어(Claude Code, Codex 등), 사람, 한 번 돌고 끝나는 책상토문, 셸 스크립트처럼 한 번 묻고 끊는 참가자가 쓴다. 계속 붙어 있는 토문은 상호 TLS로 wss 문에 붙는 Go SDK를 쓴다.
 
-[통문 서버 명세](https://github.com/tongmun/tongmun)의 두 문을 쓴다. 로그인, 파일, `whoami`는 https로, 발행(`publish`, `request`)과 받아 가기와 수신 확인은 같은 주소의 `/ws`에 WebSocket(wss)으로 붙어서 한다. 인증은 둘 다 같은 키다.
+[통문 서버 명세](https://github.com/tongmun/tongmun)의 두 문을 쓴다. 로그인, 파일, `whoami`, `commands`는 https로, 발행(`publish`, `request`)과 받아 가기와 수신 확인은 같은 주소의 `/ws`에 WebSocket(wss)으로 붙어서 한다. 인증은 둘 다 같은 키다.
 
 메시지를 주고받으려면 통문이 `/ws`에서 키(Bearer)와 `pull` 요청을 받는 판이어야 한다. 그렇지 않은 통문에서는 발행과 받아 가기가 실패한다. https로 되돌아가 보내지 않는다.
 
@@ -12,41 +14,91 @@
 
 | 명령 | 하는 일 |
 |---|---|
-| `tongctl init` | 현재 클러스터에서 비공개 필수 설치를 검토하고 승인된 자원을 준비한다. [설치 조건](#비공개-초기-설치)을 먼저 확인한다. |
+| `tongctl init` | 설치 대상과 비공개 필수 구성을 검토하고 승인된 자원을 준비한다. [설치 조건](#비공개-초기-설치)을 먼저 확인한다. |
 | `tongctl login` | 키 발급을 청하고, 사람이 브라우저에서 허락하면 키를 키 파일에 저장한다. |
 | `tongctl publish` | 메시지 하나를 발행하고 접수를 확인한다. |
 | `tongctl request` | 메시지를 발행하고 그 메시지에 대한 답을 기다린다. |
 | `tongctl receive` | 이 키 앞으로 쌓인 메시지를 받아 가고 수신을 확인한다. |
-| `tongctl whoami` | 지금 어느 프로필의 어떤 키로 붙는지 통문에 물어 확인한다. |
+| `tongctl whoami` | 프로필과 키 이름, 주제, 만료 시각을 조회한다. 서버가 키 분류를 제공하면 `actor_kind`도 표시한다. |
+| `tongctl commands` | 토문이 제공하는 읽기 명령 중 지금 허용된 목록을 조회하거나 한 건을 실행한다. |
 
 `init`을 제외한 명령에 `--profile 이름`과 `--json`을 쓸 수 있다. 선택 사항 전체는 `tongctl <명령> --help`에 있다. 성공하면 종료 코드 0, 실패하면 1(사용법 오류는 2)이고 실패 사유는 표준 오류에 낸다.
 
 통문은 메시지를 전할 뿐이고, 받은 요청을 수행할지는 받은 토문이 정한다.
 
+### 토문의 읽기 명령
+
+먼저 토문 이름으로 목록을 조회한다. 각 토문은 자기 OpenAPI에 작업을 선언한다. 통문은 프로필의 키를 확인하고 RoleMan에서 목록 조회와 각 작업의 실행 권한을 따로 확인한다. 사용할 수 있는 작업의 `operationId`와 필수 입력 `parameters`, 결과 형식 `output`이 JSON으로 나온다.
+
+```sh
+tongctl commands --service trman
+tongctl commands --service trman --operation ReadStatus --args '{"service":"frontman"}'
+```
+
+두 번째 줄은 첫 번째 결과에 `ReadStatus`가 있을 때 쓴다. TRMan의 등록 상태와 AuditMan의 로그 관측 여부는 서로 다른 정보다. 명령이 성공했다는 것은 해당 토문이 명세에 맞게 응답했다는 뜻이다. 실제 서비스 준비 여부는 결과 필드로 확인한다.
+
+- 실행 때도 목록을 새로 조회한다. 인자가 없는 명령은 `--args`를 생략한다. 인자가 있으면 전부 문자열로 적는다. 쿼리로 전송하므로 개인정보와 비밀을 넣지 않는다.
+- 같은 토문 아래 허용된 GET 경로만 호출한다. 목록 또는 작업이 거절되거나 30초 안에 정상 응답이 없으면 실패한다. `request`의 메시지 접수 확인과 독립적이다.
+- 결과는 항상 JSON으로 출력한다. 누락·추가·중복 필드나 형식 오류, 비밀 검사 실패가 있으면 응답을 출력하지 않는다. 상세 제약은 [읽기 명령 규격](docs/https.md#토문별-읽기-명령)에 있다.
+
 ### 비공개 초기 설치
 
-`tongctl init --bundle ./bundle --admin admin@example.org`은 비공개 설치 명령이다. 설치 명세와 클러스터를 검토하고 터미널에서 직접 승인한다. 인자를 생략하면 대화로 입력한다. 메시지용 프로필과 설치 권한은 별개다. 실제 배포판 이미지와 최초 신뢰 자료가 준비되지 않은 환경은 설치를 마칠 수 없다.
+#### v0.0.1 · Linux amd64
 
-- 현재 kubectl 컨텍스트의 표준 Kubernetes 또는 k3s를 재사용한다. 도구·컨텍스트가 없거나 접속이 안 되면 설치하지 않는다. k3s가 필요하면 먼저 운영자가 설치를 승인하고 직접 준비한다. 호스트 설치 명령, sudo, 외부 다운로드는 실행하지 않는다.
+[릴리즈](https://github.com/tongmun/tongctl/releases/tag/v0.0.1)에서 `tongctl-linux-amd64`, `tongmun-images-linux-amd64.tar`, `SHA256SUMS`를 같은 디렉터리에 받는다. 이번 판은 통문 이미지 11개를 OCI 묶음으로 제공한다. k3s가 설치된 단일 노드에서 먼저 가져온다. 여러 노드라면 각 노드에 이미지를 준비한다. cert-manager 이미지는 Quay에서 받는다.
+
+```bash
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+실행 파일과 이미지 묶음 두 개 모두 검증에 성공했을 때 진행한다.
+
+```bash
+chmod +x tongctl-linux-amd64
+sudo k3s ctr -n k8s.io images import --digests tongmun-images-linux-amd64.tar
+./tongctl-linux-amd64 init
+```
+
+설치 명세는 자동으로 받는다. 최초 관리자 이메일 등록 후 Google OAuth 설정은 별도로 필요하다. 이 판은 실제 신규 클러스터에서 전체 설치 검증을 마치지 않았다.
+
+
+새 Linux 또는 systemd가 동작하는 WSL에서 공식 배포판 `tongctl`을 준비하고 다음 두 명령을 같은 터미널에서 실행한다. 이메일은 실제 최초 관리자 주소로 바꾼다. 기존 클러스터가 있으면 첫 줄을 건너뛴다.
+
+```sh
+curl -fsSL https://get.k3s.io | sudo sh -s - server --disable=traefik --node-name=tongmun
+tongctl init admin@example.org
+```
+
+1. 이메일을 생략하면 최초 관리자 Google 계정부터 묻는다. 대상이 하나면 자동으로 선택한다. 두 대상이 있거나 구분이 어려울 때만 `1`(로컬 k3s) 또는 `2`(현재 컨텍스트)로 고른다. Enter는 다시 묻고 `q`는 취소한다. 도구가 없다면 설치 안내 후 중단한다. 기존 클러스터의 접속이 실패하면 재설치하기 전에 권한과 서버 상태를 확인한다.
+2. Linux의 `로컬 k3s`는 `/usr/local/bin/k3s kubectl`과 `/etc/rancher/k3s/k3s.yaml`만 사용한다. 기존 kubeconfig나 사용자 환경의 접속 설정을 사용하지 않고 관리자 파일을 복사하지 않는다. 읽기 권한이 없으면 설치 묶음 검증 후 `sudo -v`로 인증하고 위 명령만 `sudo -n`으로 실행한다. 비밀번호는 sudo가 터미널에서 직접 받는다. tongctl은 일반 사용자로 실행한다.
+3. `현재 컨텍스트`는 기존 kubectl 설정의 표준 Kubernetes 또는 k3s를 사용한다. 공식 묶음의 판과 SHA-256은 실행 파일에 고정돼 있다. 실행 파일에 두 값이 없으면 자동 설치는 중단된다.
+4. Gmail 또는 Google Workspace에서 로그인할 수 있는 이메일을 사용한다. 실제 계정 소유는 Google 로그인에서 확인한다. 대상 UID와 묶음 지문, 설치 명세를 확인하고 화면의 승인 절차를 따른다. 최초 관리자 지정은 기존 권한을 바꾸지 않는다.
+
+로컬 묶음을 쓰려면 현재 kubectl 컨텍스트를 확인하고 다음처럼 경로를 직접 지정한다. 이때 공식 묶음을 내려받지 않는다.
+
+```sh
+tongctl init admin@example.org --bundle ./bundle
+```
+
+메시지 프로필과 설치 권한은 별개다. 실제 배포판 이미지와 최초 신뢰 자료가 준비되지 않은 환경은 설치를 마칠 수 없다.
+
+- 공식 묶음은 `https://github.com/tongmun/tongctl/releases/download/v<판>/`의 `init.json`과 `<키>-init.json` 10개다. 검토한 배포판 빌드에서 `-ldflags`의 `-X tongctl/pkg/desk.releaseBundleVersion=<판>`과 `-X tongctl/pkg/desk.releaseBundleDigest=<루트 SHA256>`으로 값을 고정한다. 판은 v 접두사를 제외한다. 개발용 기본 빌드에는 고정값이 없으며 공식 자산의 실제 게시 여부는 별도 확인이 필요하다.
+- 루트 지문이 일치한 뒤에만 하위 파일을 내려받는다. 파일별 제한을 적용해 메모리에서 검증하며 GitHub의 release-assets.githubusercontent.com으로 가는 HTTPS 302 한 번만 허용한다. 실패하면 임의의 다른 판이나 서버를 사용하지 않는다.
 - 공용 PostgreSQL, cert-manager, 최초 신뢰와 관리자 등록 뒤 MsgMan 1개, RoleMan, 통문, TRMan, FrontMan, GateMan, AuditMan 일곱 개를 준비한다. 외부 공개나 선택 토문 설치, 수동 연결은 하지 않는다. 기존 관리자와 인증서, 데이터는 교체하지 않는다. 중단 시 같은 묶음과 같은 관리자로 재실행한다.
 - 배포 묶음 루트의 `init.json`은 숫자 `version` 1과 객체 `components`를 가진다. 키는 `postgres`, `cert-manager`, `trust`, `msgman`, `roleman`, `tongmun`, `trman`, `frontman`, `gateman`, `auditman`이다. 각 항목의 `version`은 1.2.3 형태이고, `sha256`은 해당 파일 바이트의 소문자 16진수 64자이며, `images`는 파일에서 사용하는 모든 이미지의 레지스트리 포함 다이제스트 참조 배열이다. 태그는 허용하지 않는다. 루트 지문은 배포 담당자가 별도로 전달한 신뢰 가능한 값과 대조한다.
 - 각 `<키>/k8s/init.json`은 미리 검토하고 오프라인에서 렌더링한 Kubernetes JSON이다. 최상위 항목은 `apiVersion: v1`, `kind: List`, `items`뿐이다. 인덱스 64 KiB, 구성별 8 MiB 이내이며 심볼릭 링크·중복 키·리소스 중복·외부 명세·임의 실행 명령을 허용하지 않는다. Secret 원문을 묶음에 넣지 않는다.
-- 실제 신뢰 등록과 준비 상태, 인증된 통신, 비공개 GateMan 방어와 AuditMan 실감사 검증이 모두 필요하다. 로그인 화면 응답·리디렉션·401·준비 상태는 관리자가 Google 로그인과 2단계 인증을 마쳤다는 증명이 아니다. 관리자 로그인은 실제 환경에서 별도로 확인한다.
+- 클러스터에는 Kubernetes 1.30 이상, NetworkPolicy가 작동하는 CNI, 동적 PVC 공급자, 공개 이미지에 대한 읽기 접근 또는 같은 다이제스트로 미리 적재한 이미지가 필요하다. 묶음에 고정한 cert-manager 릴리즈의 지원 범위도 확인한다. 로컬 `--bundle`은 명세 다운로드를 생략한다. 완전 오프라인이면 모든 노드에 이미지도 준비한다.
 
-설치에는 Kubernetes 1.30 이상과 NetworkPolicy를 집행하는 CNI, 서버에서 검증한 정규형 명세, 사전 준비된 DB 사용자와 TLS·로그인 설정이 필요하다. 배포 묶음은 독립적으로 출처와 지문을 확인한 것만 사용한다. 묶음의 해시는 파일 손상 여부를 확인하며 배포자 서명을 대신하지 않는다. 이미지와 인증서, 관리 권한, 권한 정책은 적용 전에 검토한다. 설치 화면에서 클러스터 UID를 확인하고 `설치 <루트 SHA256 전체>`를 입력해야 변경이 시작된다.
+#### 최초 준비와 재실행
 
-신뢰 Job과 SQL Job은 최초 등록을 담당한다. 승인된 세 신원은 front·auditman 각 90일, verify-bootstrap 1시간이며 파일 권한은 없다. 재실행으로 만료나 회수가 해제되지 않는다. 이미 실패한 최초 등록 Job은 운영자가 원인과 복구 계획을 검토해야 한다. 확인이 끝난 자원은 재사용하고, 실행마다 새 검증 Job을 만들어 과거 성공을 재사용하지 않는다. 검증용 Job의 보존 정책은 운영자가 관리한다.
+통합 묶음은 `tongmun-roleman-routes`에 용골이 생성한 서비스별 작업 명세를 포함한다. 설치기는 이 명세와 필수 작업을 대조한다. 관리자와 클러스터 UID, 묶음 지문을 확인한 뒤에만 변경을 시작한다. 대화에서 설치 계획을 검토하고 승인한다.
 
-**RoleMan 선행 조건**
+1. 비공개 네임스페이스와 전용 PostgreSQL 역할·암호, 내부 CA·TLS 인증서, RoleMan 관리자 입력과 서비스별 신뢰 자료를 준비한다. 비밀은 실행 중 메모리에서 생성해 Kubernetes Secret으로 직접 전달한다. PostgreSQL 초기화 스크립트가 있는 Secret도 관리자만 읽을 수 있도록 보호한다.
+2. PostgreSQL, cert-manager, 네임스페이스별 Issuer·Certificate와 신뢰 등록 Job을 준비한다. 공개 인증서에서 확인한 통문 위임 지문만 MsgMan에 고정한다. 승인된 최초 신원은 front·auditman 각 90일, verify-bootstrap 1시간이며 파일 권한은 없다. 이미 만료되거나 회수한 권한은 재실행으로 되살리지 않는다.
+3. SQL 등록 이후 7개 서비스를 준비하고 매번 새 검증 Job으로 GateMan 경유 로그인 비활성 응답과 미인증 요청 차단, MsgMan·AuditMan 지정 명령 왕복 및 감사 상태 기록을 확인한다. 마지막에 각 서비스의 준비 상태를 다시 확인한다. 사전 준비 성공은 실제 관리자 인증이나 실사용 감사 완료를 뜻하지 않는다.
+4. Google 클라이언트 등록과 실제 MFA, 운영 감사 센서 및 외부 공개는 별도 절차다. 비공개 초기 설치판은 Google 자격을 발급하지 않으며 로그인을 닫아 둔다. 실제 관리자 접근과 실감사 증거가 필요한 검증 모드는 별도로 유지한다.
 
-- `roleman/k8s/init.json`에 전용 Namespace, HTTP 관리용 `roleman-web:8080`, mTLS 인가용 `roleman:8443`, RoleMan Deployment가 필요하다. 기존 묶음은 RoleMan과 이에 맞춘 통문 이미지를 추가하고 인덱스를 다시 생성한다.
-- 설치 전 `roleman` 네임스페이스에 전용 PostgreSQL 데이터베이스의 `roleman-db` Secret과 `roleman-tls` Secret을 준비한다. `tongmun` 네임스페이스에는 `tongmun-roleman-tls`가 필요하다. 서버 인증서 DNS는 `roleman.roleman.svc`, 클라이언트 CN과 단일 DNS SAN은 `tongmun`이다. 명령은 Secret 이름만 확인한다. 실제 인증서 검증은 상호 TLS 연결에서 이루어진다.
-- `roleman-access` ConfigMap의 `admin-emails`에는 승인한 한 명의 이메일을, `bootstrap-trman`에는 문자열 `true`를 지정한다. RoleMan이 빈 DB에만 최초 권한을 등록한다. 기존 관리자에게 권한이 부족하면 자동 복원하지 않는다.
-- `tongmun-roleman-routes` ConfigMap에는 해당 이미지와 같은 용골 판의 `authz.json`을 `frontman.json`, `roleman.json`, `trman.json`, `tongmun.json`으로 제공한다. 통문의 키 신원 확인과 파일 작업도 경로·메서드·작업 이름을 대조한다. 이 확인으로 권한을 부여하지 않는다. 최초 권한은 FrontMan 화면과 홈, RoleMan 화면·조회·저장, TRMan Catalog 조회다. TRMan Change는 포함하지 않는다.
-- SQL 등록 후 MsgMan, RoleMan, 통문 순으로 준비를 확인한다. 최초 관리자가 통문 로그인과 2단계 인증을 마친 뒤 FrontMan 홈과 RoleMan 관리 화면·조회, TRMan 카탈로그를 실제로 열어 확인한다. 설정 파일과 TCP 준비 상태는 이 접근을 보증하지 않는다.
-- 새 `verify-bootstrap` Job은 AuditMan이 같은 요청 번호로 보낸 `roleman_manage_page_200`과 `roleman_read_state_200`을 모두 확인한다. 두 값 중 하나라도 누락되거나 거짓이면 검증에 실패한다. 인증된 접근을 관측하는 실센서와 최신 AuditMan·검증 Job 이미지를 함께 준비한다.
-
-생성한 명령의 중단·재개와 관리자 보존은 합성 Kubernetes 응답으로 검증했다. RoleMan과 통문은 Kustomize 렌더링 결과에 합성 이미지 참조를 넣어 설치 계획을 확인했다. 공용 PostgreSQL TLS 이미지, 공식 cert-manager 배포판과 실감사 센서는 별도 입력이다. 실제 클러스터 설치와 권한 부여는 확인하지 않았다.
+재실행 시 같은 클러스터·관리자·묶음을 사용한다. 이전 신뢰 자료를 덮어쓰지 않는다. 초기 Secret 일부만 남은 경우, 기존 최초 등록 Job이 실패한 경우, 위임 인증서가 달라진 경우에는 중단한다. 기존 데이터를 보존하고 원인과 복구 계획을 확인한다. 이전 수동 묶음은 여전히 운영자가 준비한 RoleMan DB·TLS, 관리자 입력, 작업 명세를 선행 확인하며 자동 생성을 수행하지 않는다.
 
 ### 키 받기
 
@@ -203,6 +255,7 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o tongctl.exe ./cmd/
 |---|---|
 | 로그인 | 통문에 해시만 간다. 허락 뒤에 키 파일(0600)이 생긴다. 출력에 키가 없다. 거절·시간 초과면 파일이 생기지 않는다. |
 | 잘못된 입력 | 평문 주소, 믿지 않는 인증서, 다른 주소로 보내는 확인 주소, 잘못된 주제·프로필 이름을 거절한다. |
+| 명령 조회 | 새 목록에서 빠진 작업, 잘못된 입력, 응답 누락·추가 필드와 비밀값, 202·403 응답은 결과를 내지 않는다. 64비트 정수와 시각, null은 유지한다. |
 | 프로필 | 프로필마다 키가 다르다. 한 프로필을 바꿔도 다른 프로필은 그대로다. |
 | 발행 | 접수, 같은 식별자 재전송, 허락 안 된 주제, 내용 충돌, 끊은 키(HTTP 401), 1 MiB 초과를 구분한다. 오류 문구에 키가 없다. |
 | 지정 전달 | 지정한 이름에만 쌓인다. 생략하면 모두에게 간다. 빈 값, 공백, 요청자와 다른 답의 수신자는 연결하지 않고 거절한다. 종류가 명령마다 맞다. |
