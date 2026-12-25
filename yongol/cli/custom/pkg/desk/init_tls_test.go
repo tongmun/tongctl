@@ -8,7 +8,7 @@ import (
 )
 
 func TestInitPrivateRedirect(t *testing.T) {
-	inputs, err := makeInputs(wizardLocalAdmin)
+	inputs, err := makeInputs(wizardLocalAdmin, true)
 	if err != nil {
 		t.Fatal(err)
 	}

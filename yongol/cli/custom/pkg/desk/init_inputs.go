@@ -29,10 +29,27 @@ func managedInputs(plan []installResource, local bool) (bool, error) {
 }
 
 // 로컬 설치 검증과 통문 서비스 등록에 같은 웹 진입점 목록을 쓴다.
-var initialWebApps = []struct{ name, title, service, namespace string }{
+type webApp struct{ name, title, service, namespace string }
+
+var initialWebApps = []webApp{
 	{"front", "FrontMan", "frontman", "frontman"},
 	{"roleman", "RoleMan", "roleman-web", "roleman"},
 	{"trman", "TRMan", "trman", "trman"},
+}
+
+var localWebApps = []webApp{
+	{"msgman", "MsgMan", "msgman", "msgman"},
+	{"gateman", "GateMan", "gateman", "gateman"},
+	{"auditman", "AuditMan", "auditman", "auditman"},
+}
+
+func webAppsFor(local bool) []webApp {
+	apps := make([]webApp, 0, len(initialWebApps)+len(localWebApps))
+	apps = append(apps, initialWebApps...)
+	if local {
+		apps = append(apps, localWebApps...)
+	}
+	return apps
 }
 
 // 설치가 끝나면 TRMan이 읽을 초기 구성이다. 별도 설치 후보나 실행 상태로 사용하지 않는다.
@@ -88,7 +105,7 @@ func checkLocalWebApps(plan []installResource) error {
 			services[r.ns+"/"+r.name] = child(r.data, "spec")
 		}
 	}
-	for _, app := range initialWebApps {
+	for _, app := range webAppsFor(true) {
 		key := app.namespace + "/" + app.service
 		spec := services[key]
 		found := false
@@ -106,7 +123,7 @@ func checkLocalWebApps(plan []installResource) error {
 	return nil
 }
 
-func makeInputs(admin string) (initMaterial, error) {
+func makeInputs(admin string, local bool) (initMaterial, error) {
 	keys, err := newInitTLS()
 	if err != nil {
 		return nil, err
@@ -146,7 +163,7 @@ func makeInputs(admin string) (initMaterial, error) {
 	keys["msgman/msgman-admins"] = map[string][]byte{"emails": []byte(admin)}
 	keys["tongmun/tongmun-login"] = map[string][]byte{"TONGMUN_OIDC_REDIRECT_URL": []byte("https://bootstrap.tongmun.invalid/v1/login"), "TONGMUN_OIDC_ALLOWED_EMAILS": []byte(admin)}
 	var apps []obj
-	for _, a := range initialWebApps {
+	for _, a := range webAppsFor(local) {
 		apps = append(apps, obj{"name": a.name, "title": a.title, "group": "MAN", "origin": "http://" + a.service + "." + a.namespace + ".svc:8080", "emails": []string{admin}})
 	}
 	services, err := json.Marshal(apps)
@@ -220,7 +237,7 @@ func (s *initSession) createInput(ctx context.Context, r installResource, id str
 }
 
 func (s *initSession) provision(ctx context.Context, admin, id string) error {
-	inputs, err := makeInputs(admin)
+	inputs, err := makeInputs(admin, s.choice.mode == "local")
 	if err != nil {
 		return err
 	}

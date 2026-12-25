@@ -21,7 +21,20 @@ var requiredRoutes = map[string]map[string]string{
 }
 
 func validateRoutes(data obj, local bool) error {
-	for _, service := range []string{"frontman", "roleman", "trman", "tongmun"} {
+	services := []string{"frontman", "roleman", "trman", "tongmun"}
+	routes := requiredRoutes
+	if local {
+		routes = maps.Clone(requiredRoutes)
+		routes["trman"] = maps.Clone(requiredRoutes["trman"])
+		routes["trman"]["GET /trman/"] = "RegistryPage"
+		routes["msgman"] = map[string]string{"GET /msgman/": "StatusPage"}
+		routes["gateman"] = map[string]string{"GET /gateman/": "ReadPage"}
+		routes["auditman"] = map[string]string{"GET /auditman/": "AuditPage"}
+		for _, app := range localWebApps {
+			services = append(services, app.namespace)
+		}
+	}
+	for _, service := range services {
 		raw := word(data, service+".json")
 		value, err := bundleJSON([]byte(raw))
 		doc := object(value)
@@ -38,12 +51,7 @@ func validateRoutes(data obj, local bool) error {
 			}
 			ops[path] = id
 		}
-		required := requiredRoutes[service]
-		if local && service == "trman" {
-			required = maps.Clone(required)
-			required["GET /trman/"] = "RegistryPage"
-		}
-		for path, id := range required {
+		for path, id := range routes[service] {
 			if ops[path] != id {
 				return fmt.Errorf("%s.json에 %s (%s) 필요", service, path, id)
 			}

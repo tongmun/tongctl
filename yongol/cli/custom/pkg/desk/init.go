@@ -354,7 +354,7 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	fmt.Fprintf(&out, "설치 대상    %s %q (%s)\n", target, s.current, v)
 	if s.choice.mode == "local" {
 		fmt.Fprintf(&out, "로컬 접속    http://localhost:%d/ (로그인 생략)\n", s.choice.port)
-		fmt.Fprintln(&out, "로컬 권한    최초 관리자는 TRMan 현황판을 볼 수 있습니다. 웹에서 명령 실행과 설치·변경은 허용하지 않습니다.")
+		fmt.Fprintln(&out, "로컬 권한    최초 관리자는 TRMan·MsgMan·GateMan·AuditMan 현황판을 볼 수 있습니다. 웹에서 명령 실행과 설치·변경은 허용하지 않습니다.")
 	} else {
 		fmt.Fprintf(&out, "최초 관리자  %s\n", admin)
 	}

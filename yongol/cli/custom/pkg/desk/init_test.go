@@ -477,6 +477,13 @@ func TestInitLocalRegistryRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	data["trman.json"] = string(b)
+	for name, id := range map[string]string{"msgman": "StatusPage", "gateman": "ReadPage", "auditman": "AuditPage"} {
+		if _, err := managedInputs(plan, true); err == nil {
+			t.Fatal("로컬 전용 명세 누락 허용")
+		}
+		raw, _ := json.Marshal(obj{"schema": "yongol-authz/v1", "service": name, "operations": []obj{{"method": "GET", "path": "/" + name + "/", "operation_id": id}}})
+		data[name+".json"] = string(raw)
+	}
 	if managed, err := managedInputs(plan, true); err != nil || !managed {
 		t.Fatal("로컬 현황판 경로 확인 실패", err)
 	}
@@ -487,7 +494,7 @@ func TestInitLocalRegistryRoutes(t *testing.T) {
 
 func TestInitLocalWebServices(t *testing.T) {
 	var plan []installResource
-	for _, pair := range [][2]string{{"frontman", "frontman"}, {"roleman", "roleman-web"}, {"trman", "trman"}} {
+	for _, pair := range [][2]string{{"frontman", "frontman"}, {"roleman", "roleman-web"}, {"trman", "trman"}, {"msgman", "msgman"}, {"gateman", "gateman"}, {"auditman", "auditman"}} {
 		plan = append(plan, installResource{ns: pair[0], name: pair[1], kind: "Service", data: obj{"spec": obj{"ports": []any{obj{"port": json.Number("8080")}}}}})
 	}
 	if err := checkLocalWebApps(plan); err != nil {
@@ -513,7 +520,7 @@ func TestInitLocalInstalledSnapshot(t *testing.T) {
 	}
 	b.Parts[3].Version = "1.2.3"
 	var plan []installResource
-	for _, app := range initialWebApps {
+	for _, app := range webAppsFor(true) {
 		plan = append(plan, installResource{ns: app.namespace, name: app.service, kind: "Service", data: obj{"spec": obj{"ports": []any{obj{"port": 8080}}}}})
 	}
 	catalog := installResource{part: "trman", ns: "trman", name: "trman-catalog-example", kind: "ConfigMap", data: obj{"immutable": true, "data": obj{"catalog.json": `{"items":[]}`}}}
@@ -547,5 +554,38 @@ func TestInitLocalInstalledSnapshot(t *testing.T) {
 	}
 	if err := localWebPlan(plan, b); err == nil {
 		t.Fatal("기존 명부 덮어쓰기 허용")
+	}
+}
+
+func TestInitLocalAppIsolation(t *testing.T) {
+	for _, local := range []bool{true, false} {
+		admin := "owner@example.org"
+		if local {
+			admin = wizardLocalAdmin
+		}
+		m, err := makeInputs(admin, local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var apps []obj
+		if err := json.Unmarshal(m["tongmun/tongmun-services"]["services"], &apps); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"front", "roleman", "trman"}
+		if local {
+			want = append(want, "msgman", "gateman", "auditman")
+		}
+		if len(apps) != len(want) {
+			t.Fatal("웹 앱 수 불일치")
+		}
+		for i, app := range apps {
+			emails := array(app, "emails")
+			if word(app, "name") != want[i] || len(emails) != 1 || emails[0] != admin {
+				t.Fatal("웹 앱 등록 대상 불일치")
+			}
+			if i >= 3 && word(app, "origin") != "http://"+want[i]+"."+want[i]+".svc:8080" {
+				t.Fatal("로컬 현황판 주소 불일치")
+			}
+		}
 	}
 }
