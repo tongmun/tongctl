@@ -35,10 +35,33 @@ func (s *initSession) confirmRemoteLogin(ctx context.Context, c modeChoice) erro
 	cl.http.Timeout = 15 * time.Second
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	return s.verifyBrowser(ctx, cl, c.admin, openLoginBrowser)
+	open := openLoginBrowser
+	var extend func() error
+	if a := s.remote; a != nil && a.setupChoice == "한국" {
+		open = func(context.Context, string) bool { return false }
+		extend = func() error {
+			if id, e := s.cluster(ctx); e != nil || id != s.uid {
+				return errors.New("한국 접속 승인 후 클러스터가 변경되었습니다")
+			}
+			a.anonymousChecked = true
+			if !a.koreaSetup() {
+				return errors.New("한국 한정 최초 로그인 조건을 확인하세요")
+			}
+			a.publicApproved = true
+			if err := a.access(ctx, "Open"); err != nil {
+				return err
+			}
+			return checkAnonymousWeb(ctx, cl)
+		}
+	}
+	return s.verifyBrowserScope(ctx, cl, c.admin, open, extend)
 }
 
 func (s *initSession) verifyBrowser(ctx context.Context, cl *client, admin string, open func(context.Context, string) bool) error {
+	return s.verifyBrowserScope(ctx, cl, admin, open, nil)
+}
+
+func (s *initSession) verifyBrowserScope(ctx context.Context, cl *client, admin string, open func(context.Context, string) bool, extend func() error) error {
 	// 배포 직후의 DNS 전파·원본 준비 지연만 재시도한다. 인증 없는 성공은 즉시 거절한다.
 	for delay, attempt := time.Second, 0; ; delay, attempt = min(15*time.Second, delay*2), attempt+1 {
 		err := checkAnonymousWeb(ctx, cl)
@@ -46,6 +69,11 @@ func (s *initSession) verifyBrowser(ctx context.Context, cl *client, admin strin
 			break
 		}
 		if !errors.Is(err, errRemotePending) || attempt >= 21 || s.pause(ctx, delay) != nil {
+			return err
+		}
+	}
+	if extend != nil {
+		if err := extend(); err != nil {
 			return err
 		}
 	}

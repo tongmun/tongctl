@@ -26,7 +26,8 @@ var awsMissingStack = errors.New("CloudFormation 스택 없음")
 type remoteSite struct {
 	remoteInspection
 	certMan                            bool
-	certKey                            string
+	certKey, setupChoice               string
+	anonymousChecked                   bool
 	profile, accountID, zone, domain   string
 	owner, homeIP, image, cloud        string
 	host, edge                         siteStack
@@ -139,8 +140,8 @@ func (a *remoteSite) apply(ctx context.Context, region string, old siteStack, pa
 	if !a.approved || a.owner == "" || region != hostRegion && region != edgeRegion {
 		return siteStack{}, errors.New("AWS 변경 미승인")
 	}
-	if params["AllowExternal"] == "Open" && (!a.publicApproved || !a.verified || old.param("AllowExternal") != "Verify") {
-		return siteStack{}, errors.New("관리자 인증·FrontMan 검증·일반 공개 승인이 필요합니다")
+	if params["AllowExternal"] == "Open" && (!a.publicApproved || (!a.verified && !a.koreaSetup()) || old.param("AllowExternal") != "Verify") {
+		return siteStack{}, errors.New("한국 접속 승인 및 인증 전 차단 확인 또는 관리자 로그인·홈 검증이 필요합니다")
 	}
 	acc, err := a.account(ctx, a.profile)
 	if err != nil || acc != a.accountID {

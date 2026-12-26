@@ -95,3 +95,17 @@ func TestCertManBootContract(t *testing.T) {
 		t.Fatal("bad template")
 	}
 }
+
+func TestKoreaSetupRequiresExplicitConsentAndAnonymousCheck(t *testing.T) {
+	for _, v := range []struct {
+		answer, cloud       string
+		cert, checked, want bool
+	}{
+		{"한국", "", true, true, true}, {"y", "", true, true, false}, {"", "", true, true, false}, {"한국", "", true, false, false}, {"한국", "", false, true, false}, {"한국", "eks", true, true, false}, {"한국", "ec2", true, true, false},
+	} {
+		a := remoteSite{setupChoice: v.answer, cloud: v.cloud, certMan: v.cert, anonymousChecked: v.checked}
+		if a.koreaSetup() != v.want {
+			t.Fatalf("unexpected setup scope %+v", v)
+		}
+	}
+}

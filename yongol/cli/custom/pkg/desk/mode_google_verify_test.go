@@ -153,3 +153,25 @@ func TestRemotePropagationBeforeLogin(t *testing.T) {
 		t.Fatal("전파 지연 후 관리자 확인 단계 오류")
 	}
 }
+
+func TestKoreaLoginOrder(t *testing.T) {
+	for _, block := range []bool{false, true} {
+		cl := testRemoteClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if block && r.URL.Path == "/api/front/home" {
+				w.WriteHeader(200)
+				return
+			}
+			serveAnonymousWeb(w, r)
+		})
+		var out strings.Builder
+		s := initSession{desk: desk{out: &out, now: time.Now}}
+		extended := false
+		err := s.verifyBrowserScope(t.Context(), cl, "admin@example.org", func(context.Context, string) bool {
+			t.Fatal("WAF 변경 실패 후 로그인 요청")
+			return false
+		}, func() error { extended = true; return context.Canceled })
+		if err == nil || extended == block {
+			t.Fatal("인증 전 홈·API 차단 확인 순서 오류")
+		}
+	}
+}

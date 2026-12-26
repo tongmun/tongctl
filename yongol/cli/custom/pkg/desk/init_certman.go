@@ -24,6 +24,13 @@ func (c modeChoice) requiresCertMan() bool {
 	score, _ := policy.CheckingRequireCertMan(facts, nil)
 	return score > 0
 }
+func (a *remoteSite) koreaSetup() bool {
+	facts := tm.NewContext()
+	facts.Set("site", obj{"answer": a.setupChoice, "cloud": a.cloud != "", "certman": a.certMan, "checked": a.anonymousChecked})
+	score, _ := policy.CheckingKoreaSetup(facts, nil)
+	return score > 0
+}
+
 func withCertMan(names []string, required bool) []string {
 	if !required {
 		return names

@@ -43,7 +43,7 @@ func (a *remoteSite) explain(out io.Writer) {
 		fmt.Fprintf(out, "%s    %s · 서울 VPC·서브넷·인터넷 게이트웨이·라우팅·보안 그룹, EC2 t4g.nano·EBS·공인 IPv4, VPC Flow Logs와 CloudWatch 로그, 로그 기록 및 DNS 인증 전용 IAM 역할·프로필\n", action(a.host), a.stackName(hostRegion))
 	}
 	fmt.Fprintf(out, "%s    %s · CloudFront VPC 원본·배포·원본 요청 정책, ACM 인증서·DNS 검증과 서비스 A 별칭, WAF·IP 집합\n", action(a.edge), a.stackName(edgeRegion))
-	fmt.Fprintf(out, "변경    SSH 접근은 %s/32, 원본 HTTPS는 CloudFront 관리 보안 그룹으로 제한합니다. 기존 터널을 중단한 뒤 관리자 IP에서만 한국 내 접속을 엽니다.\n", a.homeIP)
+	fmt.Fprintf(out, "변경    SSH 접근은 %s/32, 원본 HTTPS는 CloudFront 관리 보안 그룹으로 제한합니다. 기존 터널을 중단한 뒤 먼저 한국 내 관리자 IP에서 인증 전 차단 상태를 검사합니다.\n", a.homeIP)
 	fmt.Fprintln(out, "사전 조건    원격 설치 검증을 지원하는 통문·GateMan 이미지가 필요합니다. 구버전에서는 검증이 실패해도 이미 생성한 자원에 요금이 발생합니다.")
 	fmt.Fprintln(out, "통문 로그인·GateMan mTLS·전용 SSH 연결을 설정합니다. WAF의 동적 차단 목록 동기화는 포함하지 않습니다.")
 	fmt.Fprintln(out, "Let's Encrypt 약관 https://letsencrypt.org/repository/ · 원본 공개 인증서 발급과 자동 갱신에 Route 53 인증용 TXT 레코드를 일시 변경합니다. 도메인은 인증서 투명성 로그에 공개됩니다.")
@@ -66,7 +66,18 @@ func (a *remoteSite) approve(ctx context.Context, s *initSession) error {
 	}
 	a.homeIP = ip
 	a.explain(s.out)
-	if err = s.approveRemote(ctx, "위 약관에 동의하고 유료 자원과 권한 변경 및 관리자 전용 접속을 승인하시겠습니까?"); err != nil {
+	a.setupChoice = ""
+	if a.certMan && a.cloud == "" {
+		answer, e := s.modeAnswer(ctx, "약관 동의 및 유료 자원·권한 변경 승인과 웹 허용 범위를 선택하세요. y는 관리자 IP만, 한국은 최초 로그인부터 한국 내 모든 IP에 로그인 화면을 허용합니다. 한국 외·국가 미확인은 차단하고 SSH는 지정 IP만 유지합니다. [y/한국/N]")
+		if e != nil {
+			return e
+		}
+		if answer == "한국" {
+			a.setupChoice = answer
+		} else if !slices.Contains([]string{"y", "yes"}, strings.ToLower(answer)) {
+			return errors.New("승인하지 않아 변경을 취소했습니다")
+		}
+	} else if err = s.approveRemote(ctx, "위 약관에 동의하고 유료 자원과 권한 변경 및 관리자 전용 접속을 승인하시겠습니까?"); err != nil {
 		return err
 	}
 	if a.cloud == "" {
@@ -169,19 +180,23 @@ func (s *initSession) remoteMode(ctx context.Context, c modeChoice, fresh bool) 
 	}
 	a.verified = true
 	level := "Verify"
-	decision, err := s.modeAnswer(ctx, "관리자 로그인과 FrontMan 화면·홈 API 확인 완료. 한국 내 다른 IP에서도 로그인할 수 있도록 열까요? Enter는 관리자 IP만 유지합니다. [y/N]")
-	if err != nil {
-		return err
-	}
-	if slices.Contains([]string{"y", "yes"}, strings.ToLower(decision)) {
-		if id, e := s.cluster(ctx); e != nil || id != s.uid {
-			return errors.New("외부 공개 전에 승인한 클러스터가 변경되었습니다")
-		}
-		a.publicApproved = true
-		if err := a.access(ctx, "Open"); err != nil {
+	if a.koreaSetup() {
+		level = "Open"
+	} else {
+		decision, err := s.modeAnswer(ctx, "관리자 로그인과 FrontMan 화면·홈 API 확인 완료. 한국 내 다른 IP에서도 로그인할 수 있도록 열까요? Enter는 관리자 IP만 유지합니다. [y/N]")
+		if err != nil {
 			return err
 		}
-		level = "Open"
+		if slices.Contains([]string{"y", "yes"}, strings.ToLower(decision)) {
+			if id, e := s.cluster(ctx); e != nil || id != s.uid {
+				return errors.New("외부 공개 전에 승인한 클러스터가 변경되었습니다")
+			}
+			a.publicApproved = true
+			if err := a.access(ctx, "Open"); err != nil {
+				return err
+			}
+			level = "Open"
+		}
 	}
 	if err := s.edgeMarker(ctx, c.domain, level); err != nil {
 		return err
