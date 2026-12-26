@@ -217,7 +217,7 @@ func gatePatch(dep obj, domain string, enabled bool) ([]byte, error) {
 		}
 	}
 	add("/spec/template/spec/containers/0/livenessProbe", live)
-	add(fmt.Sprintf("/spec/template/spec/volumes/%d/projected/sources/0", idx), projection(enabled))
+	ops = append(ops, obj{"op": "replace", "path": fmt.Sprintf("/spec/template/spec/volumes/%d/projected/sources/0", idx), "value": projection(enabled)})
 	return json.Marshal(ops)
 }
 

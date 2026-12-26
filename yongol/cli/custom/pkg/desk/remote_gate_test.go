@@ -120,6 +120,9 @@ func TestRemoteGateRollout(t *testing.T) {
 				case "/spec/template/spec/containers/0/livenessProbe":
 					object(array(origin, "containers")[0])["livenessProbe"] = val
 				case "/spec/template/spec/volumes/1/projected/sources/0":
+					if word(op, "op") != "replace" {
+						t.Fatal("투영 목록에 중복 삽입")
+					}
 					array(child(object(array(origin, "volumes")[1]), "projected"), "sources")[0] = val
 				default:
 					t.Fatal("허용 범위 밖 변경")
