@@ -81,6 +81,9 @@ func readBundle(dir string) (*initBundle, error) {
 type bundleReader func(string, int64) ([]byte, error)
 
 func decodeBundle(read bundleReader, expected string) (*initBundle, error) {
+	return decodeComponents(read, expected, initComponents)
+}
+func decodeComponents(read bundleReader, expected string, names []string) (*initBundle, error) {
 	data, err := read(bundleRoot, bundleRootMax)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", bundleRoot, err)
@@ -90,7 +93,7 @@ func decodeBundle(read bundleReader, expected string) (*initBundle, error) {
 	if expected != "" && digest != expected {
 		return nil, errors.New("init.json SHA-256이 실행 파일에 고정한 공식 지문과 다릅니다")
 	}
-	parts, err := bundleIndex(data)
+	parts, err := componentIndex(data, names)
 	if err != nil {
 		return nil, err
 	}
@@ -221,6 +224,9 @@ func bundleObject(v any, keys ...string) (map[string]any, error) {
 
 // bundleIndex는 루트 파일에서 구성요소별 판, 해시, 이미지 목록을 읽는다.
 func bundleIndex(data []byte) ([]initPart, error) {
+	return componentIndex(data, initComponents)
+}
+func componentIndex(data []byte, names []string) ([]initPart, error) {
 	at := func(where string, err error) error { return fmt.Errorf("%s: %s: %w", bundleRoot, where, err) }
 	v, err := bundleJSON(data)
 	if err != nil {
@@ -234,12 +240,12 @@ func bundleIndex(data []byte) ([]initPart, error) {
 	if top["version"] != json.Number("1") {
 		errs = append(errs, at("version", errors.New("숫자 1이어야 합니다")))
 	}
-	components, err := bundleObject(top["components"], initComponents...)
+	components, err := bundleObject(top["components"], names...)
 	if err != nil {
 		errs = append(errs, at("components", err))
 	}
 	var parts []initPart
-	for _, name := range initComponents {
+	for _, name := range names {
 		v, ok := components[name]
 		if !ok {
 			continue

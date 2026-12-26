@@ -168,7 +168,7 @@ func (r installResource) workload() error {
 	if r.part == "cert-manager" && slices.Contains([]string{"cert-manager", "cert-manager-cainjector", "cert-manager-webhook"}, r.name) {
 		return nil
 	}
-	if slices.Contains(initComponents[3:], r.part) && r.name == appName(r.part) {
+	if (slices.Contains(initComponents[3:], r.part) || r.part == "certman") && r.name == appName(r.part) {
 		return nil
 	}
 	return errors.New("필수 서비스 이름 불일치")
@@ -264,12 +264,13 @@ func initPlan(b *initBundle, admin string) ([]installResource, error) {
 		}
 	}
 	need := []string{"roleman/Service/roleman", "roleman/Service/roleman-web", "postgres/StatefulSet/postgres", "cert-manager/Deployment/cert-manager", "cert-manager/Deployment/cert-manager-cainjector", "cert-manager/Deployment/cert-manager-webhook", "tongmun/Job/trust-bootstrap", "msgman/Job/sql-bootstrap", "tongmun/Job/verify-bootstrap"}
-	for _, name := range initComponents {
+	names := withCertMan(initComponents, b.hasCertMan())
+	for _, name := range names {
 		if name != "trust" {
 			need = append(need, "Namespace/"+name)
 		}
 	}
-	for _, name := range initComponents[3:] {
+	for _, name := range names[3:] {
 		need = append(need, name+"/Deployment/"+appName(name))
 	}
 	var absent []string

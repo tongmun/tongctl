@@ -98,6 +98,17 @@ func (s *initSession) manageMode(ctx context.Context, target string) error {
 		if err = s.remoteAWS(ctx, c.domain); err != nil {
 			return err
 		}
+		ref := installResource{kind: "Deployment", name: "certman", ns: "certman", part: "certman"}
+		deployed, e := s.get(ctx, ref)
+		if e != nil {
+			return e
+		}
+		if deployed != nil {
+			if word(a, domainKey) != c.domain || !workloadReady(deployed) {
+				return errors.New("고급 3 CertMan의 원본 또는 준비 상태가 다릅니다. 같은 설정으로 tongctl init을 재실행하세요")
+			}
+			s.certman = &ref
+		}
 	}
 	return s.activate(ctx, c, false)
 }

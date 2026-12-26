@@ -50,6 +50,9 @@ func (a *remoteSite) explain(out io.Writer) {
 	if a.cloud == "" {
 		fmt.Fprintln(out, remoteCosts)
 	}
+	if a.certMan {
+		fmt.Fprintln(out, "CertMan에 인증서 갱신·조회만 가능한 전용 SSH 키와 바스티온 접근을 설정합니다. 개인 키와 DNS 자격은 원본 밖으로 전달하지 않습니다.")
+	}
 	fmt.Fprintln(out, residualCosts)
 }
 
@@ -93,6 +96,7 @@ func (s *initSession) remoteMode(ctx context.Context, c modeChoice, fresh bool) 
 		return errors.New("AWS 사전 점검이 필요합니다")
 	}
 	if a.cloud == "" {
+		a.certMan = s.certman != nil
 		if err := a.inventory(ctx, s.uid); err != nil {
 			return err
 		}
@@ -125,6 +129,11 @@ func (s *initSession) remoteMode(ctx context.Context, c modeChoice, fresh bool) 
 	if a.cloud == "" {
 		if err := stopRelay(ctx, s.uid); err != nil {
 			return err
+		}
+		if a.certMan {
+			if err := s.certManKey(ctx, a); err != nil {
+				return err
+			}
 		}
 		if err := a.provision(ctx, s.uid); err != nil {
 			return err

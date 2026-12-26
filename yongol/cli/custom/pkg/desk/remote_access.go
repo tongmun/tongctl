@@ -150,7 +150,15 @@ func (a *remoteSite) connect(ctx context.Context, s *initSession) error {
 		return errors.New("바스티온의 현재 공인 IPv4를 확인하세요")
 	}
 	uid := s.uid
-	start := func(console string) error { return s.startRelay(ctx, a.domain, id, ip, console) }
+	start := func(console string) error {
+		if err := s.startRelay(ctx, a.domain, id, ip, console); err != nil {
+			return err
+		}
+		if a.certMan {
+			return s.startCertMan(ctx, a, id, ip)
+		}
+		return nil
+	}
 	if a.cloud != "" {
 		uid = a.owner
 		start = func(console string) error { return s.bindHost(a, id, ip, console) }

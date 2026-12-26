@@ -41,13 +41,14 @@ type releaseMeta struct {
 	Parts    map[string]releasePart `json:"parts"`
 }
 type releaseCatalog struct {
-	key    ed25519.PublicKey
-	client *http.Client
+	certman bool
+	key     ed25519.PublicKey
+	client  *http.Client
 }
 
 func newCatalog() releaseCatalog {
 	key, _ := base64.StdEncoding.DecodeString(releasePublicKey)
-	return releaseCatalog{key, &http.Client{Timeout: 40 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	return releaseCatalog{key: key, client: &http.Client{Timeout: 40 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) != 1 || r.Response == nil || r.Response.StatusCode != 302 || r.URL.Scheme != "https" || r.URL.Host != "release-assets.githubusercontent.com" || r.URL.User != nil || via[0].URL.Host != "github.com" {
 			return http.ErrUseLastResponse
 		}
@@ -154,8 +155,9 @@ func (c releaseCatalog) resolve(ctx context.Context) (*initBundle, []imageAsset,
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	defer c.client.CloseIdleConnections()
+	repos := withCertMan(requiredRepos, c.certman)
 	candidates := map[string][]releaseMeta{}
-	for _, name := range requiredRepos {
+	for _, name := range repos {
 		list, err := c.candidates(ctx, name)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", name, err)
@@ -169,7 +171,7 @@ func (c releaseCatalog) resolve(ctx context.Context) (*initBundle, []imageAsset,
 	index := map[string]releasePart{}
 	paths := map[string]string{}
 	var archives []imageAsset
-	for _, name := range requiredRepos {
+	for _, name := range repos {
 		m := selected[name]
 		keys := []string{name}
 		if name == "tongmun" {
@@ -204,12 +206,12 @@ func (c releaseCatalog) resolve(ctx context.Context) (*initBundle, []imageAsset,
 	if err != nil {
 		return nil, nil, err
 	}
-	b, err := decodeBundle(func(path string, limit int64) ([]byte, error) {
+	b, err := decodeComponents(func(path string, limit int64) ([]byte, error) {
 		if path == bundleRoot {
 			return root, nil
 		}
 		return c.get(ctx, paths[path], limit)
-	}, "")
+	}, "", withCertMan(initComponents, c.certman))
 	return b, archives, err
 }
 

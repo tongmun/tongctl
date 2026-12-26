@@ -106,12 +106,18 @@ func (a *remoteSite) explainCloud(out io.Writer, action string) {
 }
 
 func (a *remoteSite) template(region string) string {
-	if region == edgeRegion || a.cloud == "" {
+	if region == edgeRegion || a.cloud == "" && !a.certMan {
 		return remoteStackTemplate(region == edgeRegion)
 	}
 	var doc obj
 	if json.Unmarshal([]byte(regionalStack), &doc) != nil {
 		return ""
+	}
+	if a.certMan {
+		child(doc, "Parameters")["OriginData"] = obj{"Type": "String", "MaxLength": 4096, "AllowedPattern": "[A-Za-z0-9+/]*={0,2}"}
+		child(doc, "Resources", "Bastion", "Properties")["UserData"] = obj{"Fn::Join": []any{"", []obj{{"Ref": "UserData"}, {"Ref": "OriginData"}}}}
+		data, _ := json.Marshal(doc)
+		return string(data)
 	}
 	child(doc, "Parameters", "ImageId")["Description"] = "Amazon Linux 2023 x86_64 AMI"
 	host := child(doc, "Resources", "Bastion", "Properties")

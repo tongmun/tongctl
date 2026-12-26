@@ -81,13 +81,14 @@ func initialRegistry(plan []installResource, bundle *initBundle) error {
 	if catalog == nil {
 		return errors.New("TRMan 초기 설치 명부 installed.json이 없습니다. 공식 TRMan 묶음을 확인하세요")
 	}
+	names := withCertMan(initComponents, bundle.hasCertMan())
 	var items []obj
 	for _, part := range bundle.Parts {
-		if slices.Contains(initComponents[3:], part.Name) {
+		if slices.Contains(names[3:], part.Name) {
 			items = append(items, obj{"name": part.Name, "version": part.Version})
 		}
 	}
-	if len(items) != len(initComponents[3:]) {
+	if len(items) != len(names[3:]) {
 		return errors.New("필수 초기 설치 명부 불일치")
 	}
 	raw, err := json.Marshal(obj{"items": items})
@@ -244,6 +245,11 @@ func (s *initSession) provision(ctx context.Context, admin, id string) error {
 	inputs, err := makeInputs(admin, s.choice.mode == "local")
 	if err != nil {
 		return err
+	}
+	if s.certman != nil {
+		if err = certManTrust(inputs); err != nil {
+			return err
+		}
 	}
 	names := slices.Sorted(maps.Keys(inputs))
 	var present int

@@ -25,6 +25,8 @@ var awsMissingStack = errors.New("CloudFormation 스택 없음")
 
 type remoteSite struct {
 	remoteInspection
+	certMan                            bool
+	certKey                            string
 	profile, accountID, zone, domain   string
 	owner, homeIP, image, cloud        string
 	host, edge                         siteStack
@@ -306,6 +308,12 @@ func (a *remoteSite) provision(ctx context.Context, uid string) error {
 		if e != nil {
 			return e
 		}
+		if a.certMan {
+			boot, e = certManBoot(boot, a.certKey, a.domain)
+			if e != nil {
+				return e
+			}
+		}
 		var out bytes.Buffer
 		zip := gzip.NewWriter(&out)
 		if _, e = zip.Write([]byte(boot)); e != nil {
@@ -315,10 +323,15 @@ func (a *remoteSite) provision(ctx context.Context, uid string) error {
 			return e
 		}
 		data := base64.StdEncoding.EncodeToString(out.Bytes())
-		if len(data) > 4096 {
+		if len(data) > 8192 || len(data) > 4096 && !a.certMan {
 			return errors.New("바스티온 초기 설정이 CloudFormation 파라미터 상한을 넘습니다")
 		}
 		params := map[string]string{"Domain": a.domain, "HostedZoneId": a.zone, "HomeCidr": cidr, "ImageId": a.image, "UserData": data}
+		if a.certMan {
+			n := min(4096, len(data))
+			params["UserData"] = data[:n]
+			params["OriginData"] = data[n:]
+		}
 		if a.cloud == "eks" {
 			params["WorkerBoot"] = workerBoot(key)
 		}

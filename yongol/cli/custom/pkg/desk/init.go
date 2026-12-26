@@ -70,6 +70,7 @@ type initSession struct {
 	choice            modeChoice
 	remote            *remoteSite
 	cloudHost         *cloudHost
+	certman           *installResource
 	desk
 	reader       *bufio.Scanner
 	run          kubeRun
@@ -105,7 +106,9 @@ func initialize(ctx context.Context, d desk, o options) error {
 	if err := s.prepareTarget(ctx, o); err != nil {
 		return err
 	}
-	if err := s.automatic(ctx, o, newCatalog(), k3sAccess, localKube); err != nil {
+	catalog := newCatalog()
+	catalog.certman = s.choice.requiresCertMan()
+	if err := s.automatic(ctx, o, catalog, k3sAccess, localKube); err != nil {
 		return err
 	}
 	if s.choice.mode == "" {
@@ -250,6 +253,15 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	if err != nil {
 		return err
 	}
+	if s.choice.requiresCertMan() != bundle.hasCertMan() {
+		return errors.New("고급 3은 서명된 CertMan 묶음이 필수입니다")
+	}
+	if bundle.hasCertMan() {
+		plan, err = s.stageCertMan(plan)
+		if err != nil {
+			return err
+		}
+	}
 	managed, err := managedInputs(plan, s.choice.mode == "local")
 	if err != nil {
 		return err
@@ -386,7 +398,10 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 			}
 		}
 	}
-	fmt.Fprintf(&out, "설치 구성    %s\n", strings.Join(initComponents, ", "))
+	fmt.Fprintf(&out, "설치 구성    %s\n", strings.Join(withCertMan(initComponents, s.certman != nil), ", "))
+	if s.certman != nil {
+		fmt.Fprintln(&out, "고급 3 전용    CertMan의 certman.status 발행과 원본 전용 SSH 갱신·실제 TLS 확인을 설치합니다. 원본이 준비된 뒤 CertMan을 시작합니다.")
+	}
 	if _, local := o["bundle"]; local {
 		fmt.Fprintf(&out, "로컬 묶음    구성 파일 검증 완료. 승인 전에 배포자의 SHA256과 대조하세요.\n%s\n", bundle.Digest)
 	} else {
@@ -691,7 +706,11 @@ func (s *initSession) jobChecks(r installResource) string {
 }
 
 func (s *initSession) wait(parent context.Context, r installResource) error {
-	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
+	timeout := 3 * time.Minute
+	if r.part == "certman" && r.kind == "Deployment" {
+		timeout = 7 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	for {
 		got, err := s.get(ctx, r)
