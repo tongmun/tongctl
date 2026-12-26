@@ -40,12 +40,12 @@ func (s *initSession) confirmRemoteLogin(ctx context.Context, c modeChoice) erro
 
 func (s *initSession) verifyBrowser(ctx context.Context, cl *client, admin string, open func(context.Context, string) bool) error {
 	// 배포 직후의 DNS 전파·원본 준비 지연만 재시도한다. 인증 없는 성공은 즉시 거절한다.
-	for delay := time.Second; ; delay *= 2 {
+	for delay, attempt := time.Second, 0; ; delay, attempt = min(15*time.Second, delay*2), attempt+1 {
 		err := checkAnonymousWeb(ctx, cl)
 		if err == nil {
 			break
 		}
-		if !errors.Is(err, errRemotePending) || delay > 16*time.Second || s.pause(ctx, delay) != nil {
+		if !errors.Is(err, errRemotePending) || attempt >= 21 || s.pause(ctx, delay) != nil {
 			return err
 		}
 	}
@@ -114,7 +114,7 @@ func checkAnonymousWeb(ctx context.Context, cl *client) error {
 		}
 		valid := anonymousResponse(resp, path, cl.base.String())
 		resp.Body.Close()
-		if resp.StatusCode >= 500 {
+		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusForbidden {
 			return errRemotePending
 		}
 		if !valid {

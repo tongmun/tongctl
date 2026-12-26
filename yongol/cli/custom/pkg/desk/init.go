@@ -251,9 +251,12 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 		return err
 	}
 	if s.choice.mode == "local" {
-		if err = localWebPlan(plan, bundle); err != nil {
-			return err
-		}
+		err = localWebPlan(plan, bundle)
+	} else if s.choice.mode == "remote" {
+		err = initialRegistry(plan, bundle)
+	}
+	if err != nil {
+		return err
 	}
 	if len(archives) > 0 && s.localServer {
 		fmt.Fprintln(s.out, "공식 이미지 다운로드 및 무결성 검사 중…")
@@ -357,6 +360,10 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 		fmt.Fprintln(&out, "로컬 권한    최초 관리자는 TRMan·MsgMan·GateMan·AuditMan 현황판을 볼 수 있습니다. 웹에서 명령 실행과 설치·변경은 허용하지 않습니다.")
 	} else {
 		fmt.Fprintf(&out, "최초 관리자  %s\n", admin)
+		if s.choice.mode == "remote" {
+			fmt.Fprintf(&out, "고급 접속    https://%s/ (Google 로그인·2단계 인증)\n", s.choice.domain)
+			fmt.Fprintln(&out, "내부 설치 후 AWS 구성과 월 비용 발생을 별도로 확인합니다. Google OAuth 웹 클라이언트 JSON을 준비하세요.")
+		}
 	}
 	fmt.Fprintf(&out, "설치 구성    %s\n", strings.Join(initComponents, ", "))
 	if _, local := o["bundle"]; local {

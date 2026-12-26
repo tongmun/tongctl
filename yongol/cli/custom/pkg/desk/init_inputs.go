@@ -57,6 +57,10 @@ func localWebPlan(plan []installResource, bundle *initBundle) error {
 	if err := checkLocalWebApps(plan); err != nil {
 		return err
 	}
+	return initialRegistry(plan, bundle)
+}
+
+func initialRegistry(plan []installResource, bundle *initBundle) error {
 	var catalog *installResource
 	for i := range plan {
 		r := &plan[i]
@@ -73,9 +77,9 @@ func localWebPlan(plan []installResource, bundle *initBundle) error {
 		}
 		catalog = r
 	}
-	// 새 로컬 웹 구성은 현황판 세 개와 함께 설치 명부도 반드시 제공한다.
+	// 두 설치 모드 모두 설치 명부를 작성한다. 웹 권한과 별개다.
 	if catalog == nil {
-		return errors.New("TRMan 초기 설치 명부 installed.json이 없습니다. 로컬 설치용 TRMan 묶음을 확인하세요")
+		return errors.New("TRMan 초기 설치 명부 installed.json이 없습니다. 공식 TRMan 묶음을 확인하세요")
 	}
 	var items []obj
 	for _, part := range bundle.Parts {

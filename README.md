@@ -87,6 +87,10 @@ tongctl init
 
 #### 고급 설치 · AWS
 
+새 설치는 `tongctl init`에서 **2**를 선택한다. 중간에 `tongctl mode remote`를 따로 실행할 필요가 없다. SSH 도구와 systemd 사용자 세션을 k3s 설치 전에 점검한다. TRMan 초기 명부에는 실제로 선택한 구성요소 버전을 기록하며 로컬 전용 화면 권한은 부여하지 않는다.
+
+관리자 IP 허용 직후 DNS·원본 연결 지연, HTTP 403 또는 5xx가 발생하면 같은 실행에서 최대 21회 재확인한다. 로그인 전 홈이 공개되어 있으면 즉시 중단한다. Google 로그인과 2단계 인증, FrontMan 홈 확인을 마쳐야 성공으로 표시한다.
+
 `tongctl init`에서 고급 설치를 선택하거나 기존 설치에서 `tongctl mode remote`를 실행한다. 두 경로 모두 같은 마법사로 AWS 준비부터 관리자 로그인과 FrontMan 홈 확인까지 진행한다. **일반 공개는 마지막에 별도로 승인한다.** 새 통문·GateMan·FrontMan·RoleMan 이미지가 포함된 설치판이 필요하다. 구버전은 원격 모드 또는 홈 확인을 지원하지 않을 수 있다.
 
 1. Linux 또는 WSL 사용자 세션에 systemd, OpenSSH 클라이언트와 [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)를 준비한다. Google 관리자 이메일, 도메인, AWS CLI 프로필(기본 `default`)을 입력한다. 예를 들어 도메인이 `jw.tongmun.com`이면 Google Cloud 콘솔의 웹 애플리케이션 OAuth 클라이언트에 `https://jw.tongmun.com/v1/login`을 등록한다.

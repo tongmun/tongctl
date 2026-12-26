@@ -39,6 +39,14 @@ func (s *initSession) remoteAWS(ctx context.Context, domain string) error {
 	if err != nil {
 		return err
 	}
+	for _, tool := range []string{"ssh", "ssh-keygen", "systemd-run", "systemctl"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			return fmt.Errorf("고급 설치에 필요한 %s 명령을 찾을 수 없습니다", tool)
+		}
+	}
+	if _, err := runRelayCmd(ctx, "systemctl", "--user", "show", "--property=Version", "--value"); err != nil {
+		return errors.New("고급 설치에는 systemd 사용자 세션이 필요합니다")
+	}
 	s.remote = site
 	return nil
 }

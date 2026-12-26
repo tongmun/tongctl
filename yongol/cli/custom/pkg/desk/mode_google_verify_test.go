@@ -129,3 +129,27 @@ func TestRemoteAnonymousWeb(t *testing.T) {
 		})
 	}
 }
+
+func TestRemotePropagationBeforeLogin(t *testing.T) {
+	var retries int
+	cl := testRemoteClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if retries < 7 {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		serveAnonymousWeb(w, r)
+	})
+	var out strings.Builder
+	s := initSession{desk: desk{out: &out, now: time.Now, pause: func(_ context.Context, d time.Duration) error {
+		if d > 15*time.Second || retries >= 7 {
+			t.Fatal("재시도 한도 초과")
+		}
+		retries++
+		return nil
+	}}, run: func(context.Context, []byte, ...string) ([]byte, error) { return nil, context.Canceled }}
+	opened := false
+	err := s.verifyBrowser(t.Context(), cl, "owner@example.org", func(context.Context, string) bool { opened = true; return false })
+	if !opened || retries != 7 || err == nil {
+		t.Fatal("전파 지연 후 관리자 확인 단계 오류")
+	}
+}

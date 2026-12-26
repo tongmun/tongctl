@@ -534,10 +534,17 @@ func TestInitLocalInstalledSnapshot(t *testing.T) {
 	}
 	original := child(catalog.data, "data")
 	original["installed.json"] = `{"items":[]}`
+	remote := []installResource{catalog}
+	if err := initialRegistry(remote, b); err != nil {
+		t.Fatal(err)
+	}
 	if err := localWebPlan(plan, b); err != nil {
 		t.Fatal(err)
 	}
 	fields := child(plan[last].data, "data")
+	if fields["installed.json"] != child(remote[0].data, "data")["installed.json"] {
+		t.Fatal("고급 설치 명부 불일치")
+	}
 	if original["installed.json"] != `{"items":[]}` || fields["catalog.json"] != original["catalog.json"] {
 		t.Fatal("원본 또는 설치 후보 변경")
 	}
