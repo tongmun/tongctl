@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const releasePublicKey = "g4T+VMPAswk1F76+EPqjL3GkkegEE/XfFLz7vsbv5vo="
+const ReleaseVerificationKey = "g4T+VMPAswk1F76+EPqjL3GkkegEE/XfFLz7vsbv5vo="
 
 var requiredRepos = []string{"tongmun", "msgman", "roleman", "frontman", "trman", "gateman", "auditman"}
 
@@ -47,7 +47,7 @@ type releaseCatalog struct {
 }
 
 func newCatalog() releaseCatalog {
-	key, _ := base64.StdEncoding.DecodeString(releasePublicKey)
+	key, _ := base64.StdEncoding.DecodeString(ReleaseVerificationKey)
 	return releaseCatalog{key: key, client: &http.Client{Timeout: 40 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) != 1 || r.Response == nil || r.Response.StatusCode != 302 || r.URL.Scheme != "https" || r.URL.Host != "release-assets.githubusercontent.com" || r.URL.User != nil || via[0].URL.Host != "github.com" {
 			return http.ErrUseLastResponse

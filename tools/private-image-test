@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+test "$#" -eq 3 || { echo "usage: private-image-test TONGMUN SIGNED_RELEASE NEW_WORKDIR" >&2; exit 2; }
+repo=$(realpath "$(dirname "$0")/..")
+base=$(realpath "$2")
+work=$(realpath -m "$3")
+"$repo/tools/private-image" "$@"
+export CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOFLAGS= GOWORK=off
+cd "$work/server/artifacts/backend"
+go build -trimpath -buildvcs=false -o "$work/ordinary" ./cmd/tongmun
+# 합성 시험은 검사용 생성본에만 추가하며, 서명할 바이너리에는 포함하지 않는다.
+cp "$repo/tools/testdata/linked_login_test.go" pkg/login/
+go test -count=1 -run '^TestLinkedLogin$' -ldflags='-X tongmun/pkg/login.bootstrapMode=private' ./pkg/login
+if go test -count=1 -run '^TestLinkedLogin$/^initial$' ./pkg/login >"$work/ordinary-test" 2>&1; then exit 1; fi
+grep -q '초기 로그인 열림' "$work/ordinary-test"
+cd "$work/cli/backend"
+go run "$repo/tools/testdata/check_image.go" "$base" "$work/release"
+if go run "$repo/tools/private-image.go" "$base" "$work/ordinary" "$work/rejected" >"$work/ordinary-pack" 2>&1; then exit 1; fi
+grep -q '비공개 초기 로그인 설정' "$work/ordinary-pack"
+test ! -e "$work/rejected/release.json.sig"
+cd "$work/release"
+sha256sum --check SHA256SUMS
+python3 - <<'PY'
+from pathlib import Path
+import base64
+Path('../public.der').write_bytes(bytes.fromhex('302a300506032b6570032100')+base64.b64decode(Path('local.pub').read_text().strip(),validate=True))
+PY
+for file in release.json SHA256SUMS;do
+ openssl pkeyutl -verify -pubin -keyform DER -inkey ../public.der -rawin -in "$file" -sigfile "$file.sig"
+done
+echo '비공개 초기 로그인과 서명 전 거부 확인 완료'

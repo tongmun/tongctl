@@ -170,6 +170,10 @@ func (entries imageEntries) decode(f *os.File, key string, size int64, dst any) 
 
 // 서명된 전체 파일 외에도 모든 blob, 배포 참조, 실제 실행 플랫폼을 확인한다.
 func checkLayout(ctx context.Context, f *os.File, images []string) error {
+	return checkImageLayout(ctx, f, images, nil)
+}
+
+func checkImageLayout(ctx context.Context, f *os.File, images []string, expected []byte) error {
 	if _, err := f.Seek(0, 0); err != nil {
 		return errImageFile
 	}
@@ -226,6 +230,11 @@ func checkLayout(ctx context.Context, f *os.File, images []string) error {
 		delete(want, ref)
 		if entries.checkPlatform(f, desc) != nil {
 			return errImageLayout
+		}
+		if expected != nil || strings.HasPrefix(ref, "ghcr.io/tongmun/tongmun@") {
+			if err := entries.privateImage(f, desc, expected); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
