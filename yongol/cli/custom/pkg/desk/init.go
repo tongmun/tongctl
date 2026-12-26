@@ -79,15 +79,16 @@ func kubeCommand(path string, prefix, env []string) kubeRun {
 }
 
 type initSession struct {
-	attempt           installAttempt
-	container         *k3sContainer
-	authenticate      func(context.Context) error
-	admin, onlyTarget string
-	previousPort      int
-	choice            modeChoice
-	remote            *remoteSite
-	cloudHost         *cloudHost
-	certman           *installResource
+	selectedUID, selectedLabel string
+	attempt                    installAttempt
+	container                  *k3sContainer
+	authenticate               func(context.Context) error
+	admin, onlyTarget          string
+	previousPort               int
+	choice                     modeChoice
+	remote                     *remoteSite
+	cloudHost                  *cloudHost
+	certman                    *installResource
 	desk
 	reader       *bufio.Scanner
 	run          kubeRun
@@ -131,20 +132,19 @@ func initialize(ctx context.Context, d desk, o options) error {
 			}
 		}
 	}
-	if container != nil {
-		if s.choice.cloud != "" {
-			return errContainerTarget
-		}
-		if _, e := localKube(); e != nil {
-			return errContainerTarget
-		}
-		s.container = container
-		s.onlyTarget = "현재 컨텍스트"
+	if container != nil && s.choice.cloud != "" {
+		return errContainerTarget
 	}
 	if s.choice.cloud != "" {
 		return s.installCloud(ctx, o)
 	}
-	if s.container == nil {
+	if o.flag("json") || o.str("profile") != "" {
+		return errors.New("init은 대화형 승인이 필요합니다")
+	}
+	if err := s.discover(ctx, container); err != nil {
+		return err
+	}
+	if s.run == nil {
 		if err := s.prepareTarget(ctx, o); err != nil {
 			return err
 		}
@@ -351,6 +351,9 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	if err != nil {
 		return err
 	}
+	if s.selectedUID != "" && s.uid != s.selectedUID {
+		return errors.New("선택한 클러스터가 변경되었습니다")
+	}
 	if s.container != nil {
 		if len(files) == 0 || s.container.validate(ctx, s.uid) != nil {
 			return errContainerTarget
@@ -432,6 +435,9 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	if s.localServer {
 		target = "로컬 k3s"
 	}
+	if s.selectedLabel != "" {
+		target = s.selectedLabel
+	}
 	fmt.Fprintf(&out, "\n통문 v%s 비공개 설치\n", serverVersion)
 	fmt.Fprintf(&out, "설치 대상    %s %q (%s)\n", target, s.current, v)
 	if s.choice.mode == "local" {
@@ -458,7 +464,7 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	} else {
 		fmt.Fprintln(&out, "검증 결과    공식 릴리스 서명과 호환성 확인 완료")
 	}
-	if s.container != nil {
+	if s.container != nil && !s.container.self {
 		fmt.Fprintf(&out, "이미지 대상   로컬 Docker %s (UID %s) · 단일 k3s\n", s.container.name, s.container.user)
 	}
 	if len(files) > 0 {
@@ -752,7 +758,12 @@ func jobFailure(r installResource, st obj) error {
 // 승인한 컨텍스트의 Job과 파드 상태만 표시한다. 로그·환경변수·Secret은 출력하지 않는다.
 func (s *initSession) jobChecks(r installResource) string {
 	cmd := "kubectl"
-	if s.localServer {
+	if s.container != nil {
+		cmd = k3sBinary + " kubectl --kubeconfig='" + strings.ReplaceAll(s.container.config, "'", "'\\''") + "'"
+		if !s.container.self {
+			cmd = "docker --host unix:///var/run/docker.sock exec --user " + s.container.user + " " + s.container.id + " " + cmd
+		}
+	} else if s.localServer {
 		cmd = k3sBinary + " kubectl --kubeconfig=" + k3sConfig
 		if s.authenticate != nil {
 			cmd = "sudo " + cmd

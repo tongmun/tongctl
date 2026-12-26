@@ -149,12 +149,11 @@ AWS 호출은 지정한 CLI 프로필로 수행한다. 조회 권한이 부족�
 tongctl init admin@example.org
 ```
 
-1. 설치 대상이 하나면 자동으로 선택한다. 두 대상이 있거나 구분이 어려울 때만 `1`(로컬 k3s) 또는 `2`(현재 컨텍스트)로 고른다. Enter는 다시 묻고 `q`는 취소한다. 기존 접속 설정이 있는데 도구가 없으면 중단한다. 기존 클러스터의 접속이 실패하면 재설치하기 전에 권한과 서버 상태를 확인한다.
-2. Linux의 `로컬 k3s`는 `/usr/local/bin/k3s kubectl`과 `/etc/rancher/k3s/k3s.yaml`만 사용한다. 기존 kubeconfig나 사용자 환경의 접속 설정을 사용하지 않고 관리자 파일을 복사하지 않는다. 읽기 권한이 없으면 설치 묶음 검증 후 `sudo -v`로 인증하고 고정된 k3s의 kubectl과 승인한 이미지 가져오기만 `sudo -n`으로 실행한다. 비밀번호는 sudo가 터미널에서 직접 받는다. tongctl은 일반 사용자로 실행한다.
-3. `현재 컨텍스트`는 기존 kubectl 설정의 표준 Kubernetes 또는 k3s를 사용한다. 기본 설정에서는 설치할 노드에 이미지를 먼저 준비한다. 로컬 Docker 컨테이너 안의 단일 k3s에 자동으로 가져오려면 아래 옵션을 사용한다.
-   - Linux에서 `tongctl init --k3s-container cluster:1000`을 실행하면 현재 kubectl 컨텍스트를 선택한다. `cluster`는 실행 중인 Docker 컨테이너 이름이고 `1000`은 컨테이너 안에서 k3s를 실행하는 사용자 UID다. root로 실행하는 경우 `cluster:0`을 쓴다. 고급 1·2 및 오프라인 묶음에는 사용할 수 없다.
-   - 현재 컨텍스트로 클러스터와 포트 포워딩에 접근할 수 있고 로컬 Docker 소켓을 사용할 권한이 있어야 한다. 설치기는 호스트의 `/usr/bin/docker`와 `/var/run/docker.sock`만 사용한다. 컨테이너 내부 k3s는 `/usr/local/bin/k3s`에 있어야 한다. rootless 환경은 `/home/<사용자>/.kube/k3s.yaml`, `/run/user/<UID>/k3s/containerd/containerd.sock` 및 native 스냅샷을 사용한다.
-   - 공식 묶음의 서명과 이미지 다이제스트를 검증한 뒤 컨테이너 ID, kube-system UID와 단일 k3s 노드를 확인한다. 설치 계획 승인 후 같은 대상인지 재확인하고 이미지 묶음을 표준입력으로 전송한다. cert-manager의 공개 이미지는 노드에서 직접 받는다.
+1. Linux 호스트와 Docker 안에서 모두 `tongctl init`을 실행한다. 로컬 설치와 고급 3은 같은 환경의 k3s, 현재 kubectl 컨텍스트, 실행 중인 로컬 Docker의 단일 k3s를 찾는다. kube-system UID가 같으면 하나로 합치고 이미지 자동 가져오기를 지원하는 경로를 사용한다. 확인된 대상이 하나면 자동 선택한다. 여러 개이거나 판별이 불확실하면 환경과 이름을 보고 번호를 입력한다. Enter는 다시 묻고 `q`는 취소한다.
+2. 로컬 k3s는 `/usr/local/bin/k3s`와 `/etc/rancher/k3s/k3s.yaml`을 쓴다. 읽기 권한이 없으면 설치 묶음 검증 후 sudo 인증이 필요하다. rootless k3s는 실행 사용자로 로그인해 `~/.kube/k3s.yaml`과 `/run/user/<UID>/k3s/containerd/containerd.sock`, native 스냅샷을 쓴다. 컨테이너 안에서 직접 실행하면 호스트의 Docker 소켓과 인증 파일을 공유할 필요가 없다. 고급 설치는 실행 환경 자체에 AWS CLI v2와 프로필, Google OAuth 설정, SSH, 고급 3은 systemd 사용자 세션이 필요하다.
+3. 호스트에서는 Docker가 선택 사항이다. 사용할 때만 `/usr/bin/docker`와 로컬 `/var/run/docker.sock` 접근 권한이 필요하다. 실행 중인 k3s-server의 컨테이너 이름과 UID를 자동으로 찾는다. `tongctl init --k3s-container cluster:1000`으로 직접 지정할 수도 있다. 컨테이너 내부 k3s의 경로는 위와 같고 rootless 사용자의 홈은 `/home/<사용자>`다. Docker 권한이 있는 사용자는 신뢰하는 컨테이너만 선택한다. 포워딩에는 컨테이너 안의 Bash와 /bin/cat이 필요하다. 호스트로 관리자 kubeconfig를 옮기지 않고 컨테이너 안의 kubectl로 작업한다.
+   - k3s에서는 공식 서명·이미지 해시를 검사하고 설치 승인 후 대상 UID를 재확인해 자동으로 가져온다. Docker 대상은 컨테이너 ID도 재확인한다. cert-manager의 공개 이미지는 노드가 직접 받는다.
+   - 별도 kubectl 컨텍스트만으로 연결하는 표준 Kubernetes 대상은 노드에 이미지를 미리 준비한다. 고급 1·2와 오프라인 묶음에는 Docker 지정 옵션을 사용할 수 없다.
 4. Gmail 또는 Google Workspace에서 로그인할 수 있는 이메일을 사용한다. 실제 계정 소유는 Google 로그인에서 확인한다. 설치 대상, 최초 관리자, 버전, 구성과 검증 결과를 확인한다. `[Y/n]`에서 Enter 또는 `y`로 승인하고 `n`으로 취소한다. 입력이 끊기면 중단한다. 상세 설치 계획은 `tongctl init admin@example.org --verbose`로 확인한다. 최초 관리자 지정은 기존 권한을 바꾸지 않는다.
 
 로컬 묶음을 쓰려면 현재 kubectl 컨텍스트를 확인하고 다음처럼 경로를 직접 지정한다. 이때 공식 묶음을 내려받지 않는다.

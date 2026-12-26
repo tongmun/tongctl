@@ -65,6 +65,9 @@ func (s *initSession) automatic(ctx context.Context, o options, source installSo
 	return s.prepareInstall(ctx, o, source)
 }
 func (s *initSession) selectCluster(ctx context.Context, o options, access func() (bool, error), current func() (kubeRun, error)) error {
+	if s.run != nil {
+		return nil
+	}
 	target := s.onlyTarget
 	if target != "" {
 		fmt.Fprintln(s.out, "설치 대상 자동 선택 · "+target)

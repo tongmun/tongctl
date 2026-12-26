@@ -85,7 +85,18 @@ func (s *initSession) forwardCommand(pod string, port int) (*exec.Cmd, error) {
 	}
 	var path string
 	var prefix, env []string
-	if s.localServer {
+	if s.container != nil && !s.container.self {
+		b := s.container.source(s.uid)
+		b.Pod = pod
+		b.Port = port
+		cmd, e := bridgeCommand(b)
+		if e == nil {
+			detachForward(cmd)
+		}
+		return cmd, e
+	} else if s.container != nil {
+		path, prefix = k3sBinary, []string{"kubectl", "--kubeconfig", s.container.config}
+	} else if s.localServer {
 		path, prefix, env = k3sInvocation(s.authenticate != nil)
 	} else if binary, err := exec.LookPath("kubectl"); err == nil {
 		path = binary

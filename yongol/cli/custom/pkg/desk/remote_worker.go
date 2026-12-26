@@ -26,6 +26,8 @@ import (
 const workerMarker = "TONGCTL_INTERNAL_GATE_RELAY"
 
 type workerInput struct {
+	Bridge                      containerBridge
+	Rootless                    bool
 	UID, Current, Domain, Nonce string
 	Local, Privileged           bool
 	Credential                  map[string][]byte
@@ -96,6 +98,13 @@ func (s *initSession) startRelayWorker(ctx context.Context, domain string) (stri
 		return "", err
 	}
 	p := workerInput{UID: uid, Current: s.current, Domain: domain, Nonce: hex.EncodeToString(random[:]), Local: s.localServer, Privileged: s.authenticate != nil}
+	if s.container != nil {
+		if s.container.self {
+			p.Rootless = true
+		} else {
+			p.Bridge = s.container.source(uid)
+		}
+	}
 	socket, err := p.socket()
 	if err != nil {
 		return "", err
@@ -153,7 +162,18 @@ func (s *initSession) startRelayWorker(ctx context.Context, domain string) (stri
 func (p workerInput) portCommand() (*exec.Cmd, error) {
 	var path string
 	var prefix, env []string
-	if p.Local {
+	if p.Bridge.Name != "" {
+		if p.Bridge.UID != p.UID || p.Bridge.Pod != "" || p.Bridge.Port != 0 || p.Rootless || p.Local {
+			return nil, errContainerTarget
+		}
+		return bridgeCommand(p.Bridge)
+	} else if p.Rootless {
+		home, e := os.UserHomeDir()
+		if e != nil || !filepath.IsAbs(home) {
+			return nil, errContainerTarget
+		}
+		path, prefix = k3sBinary, []string{"kubectl", "--kubeconfig", filepath.Join(home, ".kube", "k3s.yaml")}
+	} else if p.Local {
 		path, prefix, env = k3sInvocation(p.Privileged)
 	} else if binary, err := exec.LookPath("kubectl"); err == nil {
 		path = binary
@@ -271,7 +291,7 @@ func workerMain(origin bool) error {
 	}
 	clear(raw)
 	if origin {
-		if !wizardDomain(p.Domain) || !initNames.MatchString(p.Current) || !initNames.MatchString(p.UID) {
+		if p.Rootless || p.Bridge.Name != "" || !wizardDomain(p.Domain) || !initNames.MatchString(p.Current) || !initNames.MatchString(p.UID) {
 			return errGatePlan
 		}
 		cmd, err := p.portCommand()

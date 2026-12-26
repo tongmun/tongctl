@@ -27,6 +27,9 @@ func changeMode(ctx context.Context, d desk, o options) error {
 		return errors.New("mode는 설치 관리자용입니다. --json 및 --profile을 빼세요")
 	}
 	s := &initSession{desk: d, reader: bufio.NewScanner(d.in), onlyTarget: detectTarget(ctx)}
+	if err := s.discover(ctx, nil); err != nil {
+		return err
+	}
 	if err := s.selectCluster(ctx, o, k3sAccess, localKube); err != nil {
 		return err
 	}
@@ -41,6 +44,9 @@ func changeMode(ctx context.Context, d desk, o options) error {
 		return errors.New("클러스터 접속 설정을 확인하세요")
 	}
 	s.uid, err = s.cluster(ctx)
+	if s.selectedUID != "" && s.selectedUID != s.uid {
+		return errors.New("선택한 클러스터가 변경되었습니다")
+	}
 	if err != nil {
 		return err
 	}
