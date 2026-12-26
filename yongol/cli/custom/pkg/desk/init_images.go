@@ -277,6 +277,9 @@ func imageImportCommand(ctx context.Context, f *os.File) *exec.Cmd {
 }
 
 func importImages(ctx context.Context, files []string) error {
+	return importVerified(ctx, files, imageImportCommand)
+}
+func importVerified(ctx context.Context, files []string, command func(context.Context, *os.File) *exec.Cmd) error {
 	if len(files) == 0 {
 		return nil
 	}
@@ -296,11 +299,11 @@ func importImages(ctx context.Context, files []string) error {
 			return err
 		}
 		child, cancel := context.WithTimeout(ctx, 10*time.Minute)
-		err = imageImportCommand(child, f).Run()
+		err = command(child, f).Run()
 		cancel()
 		f.Close()
 		if err != nil {
-			return fmt.Errorf("설치 이미지 %d 가져오기 실패. 로컬 k3s 상태와 sudo 인증을 확인하세요", i+1)
+			return fmt.Errorf("설치 이미지 %d 가져오기 실패. k3s 상태와 이미지 가져오기 권한을 확인하세요", i+1)
 		}
 	}
 	return nil

@@ -80,6 +80,7 @@ func kubeCommand(path string, prefix, env []string) kubeRun {
 
 type initSession struct {
 	attempt           installAttempt
+	container         *k3sContainer
 	authenticate      func(context.Context) error
 	admin, onlyTarget string
 	previousPort      int
@@ -95,6 +96,17 @@ type initSession struct {
 }
 
 func initialize(ctx context.Context, d desk, o options) error {
+	var container *k3sContainer
+	if _, ok := o["k3s-container"]; ok {
+		if _, offline := o["bundle"]; offline {
+			return errContainerTarget
+		}
+		var err error
+		container, err = parseContainer(o.str("k3s-container"))
+		if err != nil {
+			return err
+		}
+	}
 	if _, explicit := o["bundle"]; explicit {
 		if o.str("bundle") == "" {
 			return errors.New("--bundle에는 로컬 설치 묶음 경로를 지정하세요")
@@ -119,11 +131,23 @@ func initialize(ctx context.Context, d desk, o options) error {
 			}
 		}
 	}
+	if container != nil {
+		if s.choice.cloud != "" {
+			return errContainerTarget
+		}
+		if _, e := localKube(); e != nil {
+			return errContainerTarget
+		}
+		s.container = container
+		s.onlyTarget = "현재 컨텍스트"
+	}
 	if s.choice.cloud != "" {
 		return s.installCloud(ctx, o)
 	}
-	if err := s.prepareTarget(ctx, o); err != nil {
-		return err
+	if s.container == nil {
+		if err := s.prepareTarget(ctx, o); err != nil {
+			return err
+		}
 	}
 	catalog := newCatalog()
 	catalog.certman = s.choice.requiresCertMan()
@@ -293,7 +317,7 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	if err != nil {
 		return err
 	}
-	if len(archives) > 0 && (s.localServer || s.cloudHost != nil) {
+	if len(archives) > 0 && (s.localServer || s.cloudHost != nil || s.container != nil) {
 		fmt.Fprintln(s.out, "공식 이미지 다운로드 및 무결성 검사 중…")
 		files, err = fetchImages(ctx, archives)
 		if err != nil {
@@ -326,6 +350,11 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	s.uid, err = s.cluster(ctx)
 	if err != nil {
 		return err
+	}
+	if s.container != nil {
+		if len(files) == 0 || s.container.validate(ctx, s.uid) != nil {
+			return errContainerTarget
+		}
 	}
 	if s.choice.mode == "remote" && managed {
 		if resumed, e := s.resumeRemote(ctx, bundle.Digest); e != nil || resumed {
@@ -429,6 +458,9 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	} else {
 		fmt.Fprintln(&out, "검증 결과    공식 릴리스 서명과 호환성 확인 완료")
 	}
+	if s.container != nil {
+		fmt.Fprintf(&out, "이미지 대상   로컬 Docker %s (UID %s) · 단일 k3s\n", s.container.name, s.container.user)
+	}
 	if len(files) > 0 {
 		fmt.Fprintf(&out, "이미지       검증한 묶음 %d개를 승인 후 가져옵니다.\n", len(files))
 	} else if len(archives) > 0 {
@@ -456,6 +488,14 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	fmt.Fprintln(s.out, "[1/5] 설치 환경 준비 중...")
 	if len(files) > 0 {
 		importer := importImages
+		if s.container != nil {
+			if err = s.container.validate(ctx, s.uid); err != nil {
+				return err
+			}
+			importer = func(ctx context.Context, files []string) error {
+				return importVerified(ctx, files, s.container.command)
+			}
+		}
 		if s.cloudHost != nil {
 			importer = s.cloudHost.importImages
 		}
