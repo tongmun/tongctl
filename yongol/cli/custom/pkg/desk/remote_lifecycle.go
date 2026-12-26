@@ -43,7 +43,8 @@ func (a *remoteSite) explain(out io.Writer) {
 		fmt.Fprintf(out, "%s    %s · 서울 VPC·서브넷·인터넷 게이트웨이·라우팅·보안 그룹, EC2 t4g.nano·EBS·공인 IPv4, VPC Flow Logs와 CloudWatch 로그, 로그 기록 및 DNS 인증 전용 IAM 역할·프로필\n", action(a.host), a.stackName(hostRegion))
 	}
 	fmt.Fprintf(out, "%s    %s · CloudFront VPC 원본·배포·원본 요청 정책, ACM 인증서·DNS 검증과 서비스 A 별칭, WAF·IP 집합\n", action(a.edge), a.stackName(edgeRegion))
-	fmt.Fprintf(out, "변경    SSH 접근은 %s/32, 원본 HTTPS는 CloudFront 관리 보안 그룹으로 제한합니다. 기존 터널을 중단한 뒤 먼저 한국 내 관리자 IP에서 인증 전 차단 상태를 검사합니다.\n", a.homeIP)
+	fmt.Fprintf(out, "변경    SSH 접근은 %s/32, 원본 HTTPS는 CloudFront 관리 보안 그룹으로 제한합니다. 기존 터널을 중단한 뒤 비로그인 차단 상태를 검사합니다.\n", a.homeIP)
+	fmt.Fprintln(out, "웹 허용 범위   ", a.web.description(), "· Google 로그인 및 2단계 인증 필수")
 	fmt.Fprintln(out, "사전 조건    원격 설치 검증을 지원하는 통문·GateMan 이미지가 필요합니다. 구버전에서는 검증이 실패해도 이미 생성한 자원에 요금이 발생합니다.")
 	fmt.Fprintln(out, "통문 로그인·GateMan mTLS·전용 SSH 연결을 설정합니다. WAF의 동적 차단 목록 동기화는 포함하지 않습니다.")
 	fmt.Fprintln(out, "Let's Encrypt 약관 https://letsencrypt.org/repository/ · 원본 공개 인증서 발급과 자동 갱신에 Route 53 인증용 TXT 레코드를 일시 변경합니다. 도메인은 인증서 투명성 로그에 공개됩니다.")
@@ -57,7 +58,7 @@ func (a *remoteSite) explain(out io.Writer) {
 }
 
 func (a *remoteSite) approve(ctx context.Context, s *initSession) error {
-	ip, err := s.modeAnswer(ctx, "SSH 및 관리자 로그인에 사용할 이 PC의 현재 공인 IPv4 한 개를 입력하세요. 한국에서만 접속 가능합니다.")
+	ip, err := s.modeAnswer(ctx, "SSH에 사용할 이 PC의 현재 공인 IPv4 한 개를 입력하세요. 웹 허용 범위와 별도로 적용합니다.")
 	if err != nil {
 		return err
 	}
@@ -67,7 +68,11 @@ func (a *remoteSite) approve(ctx context.Context, s *initSession) error {
 	a.homeIP = ip
 	a.explain(s.out)
 	a.setupChoice = ""
-	if a.certMan && a.cloud == "" {
+	if a.web.scope != "" {
+		if err = s.approveRemote(ctx, "약관 동의와 유료 자원·권한 변경 및 위 웹 접속 범위 적용을 승인하시겠습니까?"); err != nil {
+			return err
+		}
+	} else if a.certMan && a.cloud == "" {
 		answer, e := s.modeAnswer(ctx, "약관 동의 및 유료 자원·권한 변경 승인과 웹 허용 범위를 선택하세요. y는 관리자 IP만, 한국은 최초 로그인부터 한국 내 모든 IP에 로그인 화면을 허용합니다. 한국 외·국가 미확인은 차단하고 SSH는 지정 IP만 유지합니다. [y/한국/N]")
 		if e != nil {
 			return e
@@ -180,7 +185,12 @@ func (s *initSession) remoteMode(ctx context.Context, c modeChoice, fresh bool) 
 	}
 	a.verified = true
 	level := "Verify"
-	if a.koreaSetup() {
+	if a.web.scope != "" {
+		level = a.selectedLevel()
+		if level == "" {
+			return errors.New("웹 허용 범위 미확인")
+		}
+	} else if a.koreaSetup() {
 		level = "Open"
 	} else {
 		decision, err := s.modeAnswer(ctx, "관리자 로그인과 FrontMan 화면·홈 API 확인 완료. 한국 내 다른 IP에서도 로그인할 수 있도록 열까요? Enter는 관리자 IP만 유지합니다. [y/N]")
@@ -206,7 +216,14 @@ func (s *initSession) remoteMode(ctx context.Context, c modeChoice, fresh bool) 
 }
 
 func accessText(level string) string {
+	if code, ok := strings.CutPrefix(level, "Country-"); ok && webCountry(code) {
+		return "국가 " + code + " 한정 · Google 로그인과 2FA 확인"
+	}
 	switch level {
+	case "Self":
+		return "설치 PC IP 한정 · Google 로그인과 2FA 확인"
+	case "Worldwide":
+		return "지역·IP 제한 없음 · Google 로그인과 2FA 확인"
 	case "Verify":
 		return "관리자 IP 한정 · Google 로그인과 2FA 확인"
 	case "Open":
@@ -301,6 +318,10 @@ func (a *remoteSite) readyExternalStack(ctx context.Context) (siteStack, error) 
 	}
 	if st.StackId == "" || st.param("Domain") != a.domain || !awsResourceID.MatchString(st.param("HostedZoneId")) {
 		return st, errors.New("이 계정에서 관리하는 통문 원격 스택을 찾을 수 없습니다. 로컬 인증 생략을 보류합니다")
+	}
+	a.web, err = savedWeb(st)
+	if err != nil {
+		return st, err
 	}
 	return st, a.inspectTemplate(ctx, st, edgeRegion)
 }

@@ -113,6 +113,9 @@ func initialize(ctx context.Context, d desk, o options) error {
 			if err = s.remoteAWS(ctx, c.domain); err != nil {
 				return err
 			}
+			if err = s.planWeb(ctx); err != nil {
+				return err
+			}
 		}
 	}
 	if s.choice.cloud != "" {
@@ -408,6 +411,9 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 		fmt.Fprintf(&out, "최초 관리자  %s\n", admin)
 		if s.choice.mode == "remote" {
 			fmt.Fprintf(&out, "고급 접속    https://%s/ (Google 로그인·2단계 인증)\n", s.choice.domain)
+			if s.remote != nil {
+				fmt.Fprintln(&out, "웹 허용 범위   ", s.remote.web.description())
+			}
 			if s.cloudHost == nil {
 				fmt.Fprintln(&out, "내부 설치 후 AWS 구성과 월 비용 발생을 별도로 확인합니다. Google OAuth 웹 클라이언트 JSON을 준비하세요.")
 			}

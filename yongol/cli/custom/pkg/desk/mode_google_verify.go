@@ -33,19 +33,19 @@ func (s *initSession) confirmRemoteLogin(ctx context.Context, c modeChoice) erro
 	}
 	defer cl.http.CloseIdleConnections()
 	cl.http.Timeout = 15 * time.Second
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
 	open := openLoginBrowser
 	var extend func() error
-	if a := s.remote; a != nil && a.setupChoice == "한국" {
+	if a := s.remote; a != nil && (a.setupChoice == "한국" || a.web.scope != "" && a.web.scope != webSelf) {
 		open = func(context.Context, string) bool { return false }
 		extend = func() error {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+			defer cancel()
 			if id, e := s.cluster(ctx); e != nil || id != s.uid {
-				return errors.New("한국 접속 승인 후 클러스터가 변경되었습니다")
+				return errors.New("웹 접속 승인 후 클러스터가 변경되었습니다")
 			}
 			a.anonymousChecked = true
-			if !a.koreaSetup() {
-				return errors.New("한국 한정 최초 로그인 조건을 확인하세요")
+			if !a.koreaSetup() && !a.permitSelectedWeb() {
+				return errors.New("최초 웹 로그인 허용 조건을 확인하세요")
 			}
 			a.publicApproved = true
 			if err := a.access(ctx, "Open"); err != nil {
@@ -77,6 +77,8 @@ func (s *initSession) verifyBrowserScope(ctx context.Context, cl *client, admin 
 			return err
 		}
 	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
 	start := s.now().UTC().Truncate(time.Second)
 	var raw [32]byte
 	binary.BigEndian.PutUint64(raw[:], uint64(start.Unix()))

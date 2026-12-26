@@ -20,7 +20,7 @@ func (a *remoteSite) access(ctx context.Context, level string) error {
 		if !relayPublicIP(a.homeIP) {
 			return errors.New("관리자 공인 IPv4를 확인하세요")
 		}
-		params["HomeCidr"] = a.homeIP + "/32"
+		params["HomeCidr"] = a.webCIDR()
 	}
 	st, err := a.apply(ctx, edgeRegion, a.edge, params)
 	if err != nil {
@@ -83,7 +83,7 @@ func (a *remoteSite) verifyAccess(ctx context.Context, level string) error {
 	if err := a.read(ctx, &addresses, "wafv2:GetIPSet", arn, "wafv2", "get-ip-set", "--name", refs[2], "--id", refs[3], "--scope", "CLOUDFRONT", "--query", "IPSet.Addresses"); err != nil {
 		return err
 	}
-	if !slices.Equal(addresses, []string{a.homeIP + "/32"}) {
+	if !slices.Equal(addresses, []string{a.webCIDR()}) {
 		return errors.New("관리자 허용 IP가 일치하지 않습니다")
 	}
 	return nil
@@ -112,26 +112,45 @@ func (a *remoteSite) aclMatches(acl obj, level string) bool {
 		return false
 	}
 	parts := array(child(rule, "Statement", "AndStatement"), "Statements")
-	if len(parts) < 2 {
+	switch a.web.scope {
+	case webAll:
+		if level == "Open" {
+			parts = []any{child(rule, "Statement")}
+		}
+	case webSelf:
+		if level != "Verify" {
+			return false
+		}
+	default:
+		code := a.web.scope
+		if code == "" {
+			code = "KR"
+		}
+		if !webCountry(code) || len(parts) < 2 {
+			return false
+		}
+		geo := child(object(parts[0]), "GeoMatchStatement")
+		countries := array(geo, "CountryCodes")
+		if len(countries) != 1 || countries[0] != code || geo["ForwardedIPConfig"] != nil {
+			return false
+		}
+		parts = parts[1:]
+	}
+	if len(parts) < 1 {
 		return false
 	}
-	geo := child(object(parts[0]), "GeoMatchStatement")
-	countries := array(geo, "CountryCodes")
-	if len(countries) != 1 || countries[0] != "KR" || geo["ForwardedIPConfig"] != nil {
-		return false
-	}
-	head := child(object(parts[1]), "ByteMatchStatement")
+	head := child(object(parts[0]), "ByteMatchStatement")
 	value := word(head, "SearchString")
 	if word(head, "PositionalConstraint") != "EXACTLY" || word(child(head, "FieldToMatch", "SingleHeader"), "Name") != "host" || value != a.domain && value != base64.StdEncoding.EncodeToString([]byte(a.domain)) {
 		return false
 	}
 	if level == "Open" {
-		return len(parts) == 2
+		return len(parts) == 1
 	}
-	if len(parts) != 3 {
+	if len(parts) != 2 {
 		return false
 	}
-	ip := child(object(parts[2]), "IPSetReferenceStatement")
+	ip := child(object(parts[1]), "IPSetReferenceStatement")
 	return ip["IPSetForwardedIPConfig"] == nil && word(ip, "ARN") == a.edge.output("HomeSetArn") && a.edge.output("HomeSetArn") != ""
 }
 

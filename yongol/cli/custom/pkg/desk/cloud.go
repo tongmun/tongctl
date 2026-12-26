@@ -106,7 +106,10 @@ func (a *remoteSite) explainCloud(out io.Writer, action string) {
 }
 
 func (a *remoteSite) template(region string) string {
-	if region == edgeRegion || a.cloud == "" && !a.certMan {
+	if region == edgeRegion {
+		return a.web.template()
+	}
+	if a.cloud == "" && !a.certMan {
 		return remoteStackTemplate(region == edgeRegion)
 	}
 	var doc obj

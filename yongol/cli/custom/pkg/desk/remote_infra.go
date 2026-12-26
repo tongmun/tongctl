@@ -24,6 +24,7 @@ const (
 var awsMissingStack = errors.New("CloudFormation 스택 없음")
 
 type remoteSite struct {
+	web webAccess
 	remoteInspection
 	certMan                            bool
 	certKey, setupChoice               string
@@ -140,8 +141,8 @@ func (a *remoteSite) apply(ctx context.Context, region string, old siteStack, pa
 	if !a.approved || a.owner == "" || region != hostRegion && region != edgeRegion {
 		return siteStack{}, errors.New("AWS 변경 미승인")
 	}
-	if params["AllowExternal"] == "Open" && (!a.publicApproved || (!a.verified && !a.koreaSetup()) || old.param("AllowExternal") != "Verify") {
-		return siteStack{}, errors.New("한국 접속 승인 및 인증 전 차단 확인 또는 관리자 로그인·홈 검증이 필요합니다")
+	if params["AllowExternal"] == "Open" && (!a.publicApproved || ((!a.verified && !a.koreaSetup() && !a.permitSelectedWeb()) || a.web.scope == webSelf) || old.param("AllowExternal") != "Verify") {
+		return siteStack{}, errors.New("웹 접속 승인 및 인증 전 차단 확인 또는 관리자 로그인·홈 검증이 필요합니다")
 	}
 	acc, err := a.account(ctx, a.profile)
 	if err != nil || acc != a.accountID {
@@ -236,6 +237,12 @@ func (a *remoteSite) inventory(ctx context.Context, uid string) error {
 	a.edge, err = a.readyStack(ctx, edgeRegion, false)
 	if err != nil {
 		return err
+	}
+	if a.edge.StackId != "" {
+		a.web, err = savedWeb(a.edge)
+		if err != nil {
+			return err
+		}
 	}
 	if a.host.StackId != "" {
 		if err = a.inspectTemplate(ctx, a.host, hostRegion); err != nil {
@@ -342,7 +349,10 @@ func (a *remoteSite) provision(ctx context.Context, uid string) error {
 		}
 	}
 	if a.edge.StackId == "" {
-		params := map[string]string{"Domain": a.domain, "HostedZoneId": a.zone, "HomeCidr": cidr, "InstanceArn": a.host.output("InstanceArn"), "OriginDomain": a.host.output("OriginDomain"), "AllowExternal": "Closed"}
+		params := map[string]string{"Domain": a.domain, "HostedZoneId": a.zone, "HomeCidr": a.webCIDR(), "InstanceArn": a.host.output("InstanceArn"), "OriginDomain": a.host.output("OriginDomain"), "AllowExternal": "Closed"}
+		if a.web.scope != "" {
+			params["WebScope"] = a.web.scope
+		}
 		a.edge, err = a.apply(ctx, edgeRegion, a.edge, params)
 		if err != nil {
 			return err
