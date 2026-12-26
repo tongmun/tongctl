@@ -46,6 +46,11 @@ func kubeCommand(path string, prefix, env []string) kubeRun {
 		cmd.Env = env
 		cmd.Stdin = bytes.NewReader(data)
 		cmd.Stderr = io.Discard
+		var diagnostic gateDiagnostic
+		if isGatePatch(args) {
+			cmd.Stderr = &diagnostic
+			defer func() { clear(diagnostic.data) }()
+		}
 		output, err := cmd.StdoutPipe()
 		if err != nil {
 			return nil, err
@@ -59,7 +64,17 @@ func kubeCommand(path string, prefix, env []string) kubeRun {
 			_ = cmd.Wait()
 			return nil, errors.New("클러스터 응답 크기 또는 읽기 오류")
 		}
-		return buf, cmd.Wait()
+		err = cmd.Wait()
+		if err != nil && isGatePatch(args) {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if ex, ok := err.(*exec.ExitError); ok && ex.ExitCode() == 1 && !diagnostic.truncated {
+				return nil, gateFailure(diagnostic.data)
+			}
+			return nil, errGateUnknown
+		}
+		return buf, err
 	}
 }
 

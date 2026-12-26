@@ -152,7 +152,7 @@ func gatePatch(dep obj, domain string, enabled bool) ([]byte, error) {
 	ann := child(meta, "annotations")
 	pod := child(dep, "spec", "template", "spec")
 	con := object(array(pod, "containers")[0])
-	if word(meta, "uid") == "" || word(meta, "resourceVersion") == "" || meta["deletionTimestamp"] != nil ||
+	if word(meta, "uid") == "" || word(meta, "resourceVersion") == "" || word(meta, "resourceVersion") == "0" || meta["deletionTimestamp"] != nil ||
 		word(con, "name") != "gateman" || !bundleImage.MatchString(word(con, "image")) ||
 		pod["automountServiceAccountToken"] != false || word(child(con, "readinessProbe", "httpGet"), "path") != "/readyz" ||
 		child(con, "readinessProbe", "httpGet")["port"] != json.Number("8081") {
@@ -196,7 +196,9 @@ func gatePatch(dep obj, domain string, enabled bool) ([]byte, error) {
 	if enabled == wasRemote {
 		return nil, nil
 	}
-	ops := []obj{{"op": "test", "path": "/metadata/resourceVersion", "value": word(meta, "resourceVersion")}}
+	// JSON Patch의 test 실패는 일반 Invalid와 구분할 수 없다.
+	// UID를 먼저 대조하고 읽은 버전을 명시해 API 서버의 동시성 검사를 받는다.
+	ops := []obj{{"op": "test", "path": "/metadata/uid", "value": word(meta, "uid")}, {"op": "replace", "path": "/metadata/resourceVersion", "value": word(meta, "resourceVersion")}}
 	add := func(path string, val any) { ops = append(ops, obj{"op": "add", "path": path, "value": val}) }
 	if ann == nil {
 		add("/metadata/annotations", obj{})
@@ -279,11 +281,8 @@ func (s *initSession) setRemoteGate(ctx context.Context, domain string, enabled 
 		}
 	}
 	if len(patch) != 0 {
-		if id, e := s.cluster(ctx); e != nil || id != s.uid {
-			return errGatePlan
-		}
-		if _, err = s.call(ctx, nil, "patch", "deployment", gatePrivate, "--namespace", "gateman", "--type=json", "-p", string(patch), "-o", "name"); err != nil {
-			return errors.New("GateMan 릴레이 설정 적용 실패. 배포 상태와 권한을 확인하세요")
+		if err = s.applyGatePatch(ctx, dep, domain, enabled); err != nil {
+			return err
 		}
 	}
 	for {

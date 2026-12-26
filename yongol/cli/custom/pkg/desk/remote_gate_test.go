@@ -107,8 +107,12 @@ func TestRemoteGateRollout(t *testing.T) {
 				op := object(it)
 				val := op["value"]
 				switch word(op, "path") {
+				case "/metadata/uid":
+					if val != meta["uid"] || word(op, "op") != "test" {
+						t.Fatal("UID 확인 누락")
+					}
 				case "/metadata/resourceVersion":
-					if val != meta["resourceVersion"] || word(op, "op") != "test" {
+					if val != meta["resourceVersion"] || word(op, "op") != "replace" {
 						t.Fatal("경합 확인 누락")
 					}
 				case "/metadata/annotations":
