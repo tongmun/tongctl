@@ -13,8 +13,8 @@ import (
 const wizardLocalAdmin = "local@localhost.invalid"
 
 type modeChoice struct {
-	mode, admin, domain, cloud string
-	port                       int
+	mode, admin, domain, cloud, installation string
+	port                                     int
 }
 
 // 입력을 마칠 때까지 기존 관리자와 클러스터 상태를 바꾸지 않는다.

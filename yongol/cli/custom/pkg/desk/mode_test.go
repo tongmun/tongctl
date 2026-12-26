@@ -43,14 +43,25 @@ func TestModeTransitions(t *testing.T) {
 	if b, e := modePatch(dep, local, wizardLocalAdmin); e != nil || len(b) != 0 {
 		t.Fatal(e, string(b))
 	}
-	check(remote, "TONGMUN_REMOTE_ADMIN", googleSecret, "/env/2", "/env/1", "remove")
+	remote.installation = "bad"
+	if _, err := modePatch(dep, remote, wizardLocalAdmin); err == nil {
+		t.Fatal("설치 식별자 검증 누락")
+	}
+	remote.installation = strings.Repeat("a", 64)
+	check(remote, "TONGMUN_REMOTE_ADMIN", googleSecret, "/env/2", "/env/1", "remove", "TONGMUN_INSTALL_ID", remote.installation)
 	if _, e := modePatch(dep, remote, "other@example.org"); e == nil {
 		t.Fatal("owner changed")
 	}
 	con["env"] = []any{obj{"name": "TONGMUN_OIDC_ALLOWED_EMAILS", "valueFrom": obj{"secretKeyRef": obj{"name": googleSecret, "key": "TONGMUN_OIDC_ALLOWED_EMAILS"}}}, obj{"name": "TONGMUN_REMOTE_ADMIN", "value": remote.admin}}
 	con["envFrom"] = []any{obj{"secretRef": obj{"name": googleSecret}}}
 	child(dep, "metadata")["annotations"] = obj{modeKey: "remote", domainKey: remote.domain}
-	check(local, "tongmun-login", "tongmun-admins", "remove", "TONGMUN_LOCAL_PORT")
+	con["env"] = append(array(con, "env"), obj{"name": "TONGMUN_INSTALL_ID", "value": remote.installation})
+	if b, e := modePatch(dep, remote, wizardLocalAdmin); e != nil || len(b) != 0 {
+		t.Fatal("동일 설치 재확인 실패")
+	}
+	remote.installation = strings.Repeat("b", 64)
+	check(remote, "replace", "TONGMUN_INSTALL_ID", remote.installation)
+	check(local, "tongmun-login", "tongmun-admins", "remove", "TONGMUN_LOCAL_PORT", "/env/2")
 	child(dep, "spec", "template", "spec")["hostNetwork"] = true
 	if _, e := modePatch(dep, local, wizardLocalAdmin); e == nil {
 		t.Fatal("host network accepted")

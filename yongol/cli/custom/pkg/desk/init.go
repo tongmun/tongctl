@@ -79,6 +79,7 @@ func kubeCommand(path string, prefix, env []string) kubeRun {
 }
 
 type initSession struct {
+	attempt           installAttempt
 	authenticate      func(context.Context) error
 	admin, onlyTarget string
 	previousPort      int

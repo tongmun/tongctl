@@ -141,9 +141,23 @@ func TestRemoteGateRollout(t *testing.T) {
 		t.Fatal("인증 준비 전 적용")
 	}
 	child(google, "metadata", "annotations")[modeKey] = "remote"
+	s.admin = "owner@example.org"
+	s.attempt = installAttempt{id: strings.Repeat("a", 64), uid: "old"}
+	c := modeChoice{admin: s.admin, mode: "remote", domain: host, installation: s.attempt.id}
+	con["env"] = append(array(con, "env"), obj{"name": "TONGMUN_INSTALL_ID", "value": c.installation})
 	for _, enabled := range []bool{true, true, false, false} {
 		if err = s.setRemoteGate(t.Context(), host, enabled); err != nil {
 			t.Fatal(err)
+		}
+		if ok := s.confirmDeployment(t.Context(), c) == nil; ok != enabled {
+			t.Fatal("설치 완료 전 원격 설정 검증 오류")
+		}
+		if enabled {
+			child(google, "metadata")["uid"] = "changed"
+			if s.confirmDeployment(t.Context(), c) == nil {
+				t.Fatal("통문 교체 후 완료")
+			}
+			child(google, "metadata")["uid"] = "old"
 		}
 	}
 	after, _ := json.Marshal(origin)

@@ -2,7 +2,7 @@ package desk
 
 import (
 	"context"
-	"crypto/sha256"
+
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,19 +14,19 @@ import (
 func TestRemoteLoginManualOnly(t *testing.T) {
 	cl := testRemoteClient(t, serveAnonymousWeb)
 	var out strings.Builder
-	s := initSession{desk: desk{out: &out, now: time.Now}, run: func(context.Context, []byte, ...string) ([]byte, error) { return nil, context.Canceled }}
+	s := initSession{attempt: installAttempt{id: strings.Repeat("a", 64), uid: "uid", start: time.Now().Add(-30 * time.Second)}, desk: desk{out: &out, now: time.Now}, run: func(context.Context, []byte, ...string) ([]byte, error) { return nil, context.Canceled }}
 	opened := ""
-	err := s.verifyBrowser(t.Context(), cl, "owner@example.org", func(_ context.Context, address string) bool {
+	err := s.verifyBrowserScope(t.Context(), cl, func(_ context.Context, address string) bool {
 		opened = address
 		return false
-	})
-	if err == nil || !strings.HasPrefix(opened, cl.base.String()+webLoginPath+"#setup=") || !strings.Contains(out.String(), opened) {
+	}, nil)
+	if err == nil || opened != cl.base.String()+"/" || !strings.Contains(out.String(), opened) {
 		t.Fatal("로그인 화면만으로 일반 공개를 허용할 수 없습니다")
 	}
 }
 
 func TestRemoteLoginCheck(t *testing.T) {
-	for _, outcome := range []string{"ok", "earlier", "other", "missing", "open"} {
+	for _, outcome := range []string{"ok", "earlier", "future", "other", "missing", "open"} {
 		t.Run(outcome, func(t *testing.T) {
 			now := time.Now().UTC().Truncate(time.Second)
 			var out strings.Builder
@@ -38,29 +38,30 @@ func TestRemoteLoginCheck(t *testing.T) {
 				}
 				serveAnonymousWeb(w, r)
 			})
-			s := initSession{desk: desk{out: &out, now: func() time.Time { return now }, pause: func(context.Context, time.Duration) error { return context.Canceled }}}
+			s := initSession{attempt: installAttempt{id: strings.Repeat("a", 64), uid: "uid", start: time.Now().Add(-30 * time.Second)}, desk: desk{out: &out, now: func() time.Time { return now }, pause: func(context.Context, time.Duration) error { return context.Canceled }}}
 			s.run = func(_ context.Context, _ []byte, args ...string) ([]byte, error) {
 				query := strings.Join(args, " ")
 				if !strings.Contains(query, "logs deployment/tongmun --namespace=tongmun --container=tongmun --since-time=") || !strings.Contains(query, "--limit-bytes=") {
 					t.Fatal("로그 조회 범위 초과")
 				}
-				_, nonce, _ := strings.Cut(opened, "#setup=")
-				if len(nonce) != 64 || strings.Contains(query, nonce) {
-					t.Fatal("설치 확인값 노출 또는 누락")
+				id := s.attempt.id
+				if opened != cl.base.String()+"/" || strings.Contains(query, id) {
+					t.Fatal("설치 식별자 노출")
 				}
 				ts := now
 				switch outcome {
 				case "earlier":
 					ts = ts.Add(-time.Minute)
+				case "future":
+					ts = ts.Add(time.Minute)
 				case "other":
-					nonce = strings.Repeat("0", 64)
+					id = strings.Repeat("0", 64)
 				case "missing":
 					return []byte("unrelated-log"), nil
 				}
-				proof := sha256.Sum256([]byte("tongctl.setup.v1\n" + nonce + "\n" + cl.base.Host + "\nowner@example.org"))
-				return []byte(fmt.Sprintf("{\"time\":%q,\"level\":\"INFO\",\"msg\":\"tongmun.setup.ready\",\"proof\":\"%x\"}\n", ts.Format(time.RFC3339), proof)), nil
+				return []byte(fmt.Sprintf(`{"time":%q,"level":"INFO","msg":"tongmun.install.ready","installation":%q}`, ts.Format(time.RFC3339), id)), nil
 			}
-			err := s.verifyBrowser(t.Context(), cl, "owner@example.org", func(_ context.Context, address string) bool { opened = address; return true })
+			err := s.verifyBrowserScope(t.Context(), cl, func(_ context.Context, address string) bool { opened = address; return true }, nil)
 			if (err == nil) != (outcome == "ok") || strings.Contains(out.String(), opened) || strings.Contains(out.String(), "unrelated-log") {
 				t.Fatal("일회 설치 응답 검증 오류")
 			}
@@ -140,7 +141,7 @@ func TestRemotePropagationBeforeLogin(t *testing.T) {
 		serveAnonymousWeb(w, r)
 	})
 	var out strings.Builder
-	s := initSession{desk: desk{out: &out, now: time.Now, pause: func(_ context.Context, d time.Duration) error {
+	s := initSession{attempt: installAttempt{id: strings.Repeat("a", 64), uid: "uid", start: time.Now().Add(-30 * time.Second)}, desk: desk{out: &out, now: time.Now, pause: func(_ context.Context, d time.Duration) error {
 		if d > 15*time.Second || retries >= 7 {
 			t.Fatal("재시도 한도 초과")
 		}
@@ -148,7 +149,7 @@ func TestRemotePropagationBeforeLogin(t *testing.T) {
 		return nil
 	}}, run: func(context.Context, []byte, ...string) ([]byte, error) { return nil, context.Canceled }}
 	opened := false
-	err := s.verifyBrowser(t.Context(), cl, "owner@example.org", func(context.Context, string) bool { opened = true; return false })
+	err := s.verifyBrowserScope(t.Context(), cl, func(context.Context, string) bool { opened = true; return false }, nil)
 	if !opened || retries != 7 || err == nil {
 		t.Fatal("전파 지연 후 관리자 확인 단계 오류")
 	}
@@ -164,9 +165,9 @@ func TestKoreaLoginOrder(t *testing.T) {
 			serveAnonymousWeb(w, r)
 		})
 		var out strings.Builder
-		s := initSession{desk: desk{out: &out, now: time.Now}}
+		s := initSession{attempt: installAttempt{id: strings.Repeat("a", 64), uid: "uid", start: time.Now().Add(-30 * time.Second)}, desk: desk{out: &out, now: time.Now}}
 		extended := false
-		err := s.verifyBrowserScope(t.Context(), cl, "admin@example.org", func(context.Context, string) bool {
+		err := s.verifyBrowserScope(t.Context(), cl, func(context.Context, string) bool {
 			t.Fatal("WAF 변경 실패 후 로그인 요청")
 			return false
 		}, func() error { extended = true; return context.Canceled })

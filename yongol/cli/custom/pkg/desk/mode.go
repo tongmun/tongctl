@@ -183,6 +183,9 @@ func (s *initSession) switchGateway(ctx context.Context, c modeChoice, fresh boo
 			return errors.New("통문 설정 적용 실패. 변경 충돌 또는 권한을 확인하세요")
 		}
 	}
+	if c.installation != "" {
+		s.attempt.uid = word(child(dep, "metadata"), "uid")
+	}
 	if err = s.waitMode(ctx, c, word(child(dep, "metadata"), "uid")); err != nil {
 		return err
 	}
@@ -257,6 +260,12 @@ func modePatch(dep obj, c modeChoice, owner string) ([]byte, error) {
 		if !wizardDomain(c.domain) || c.admin == "" || c.admin == wizardLocalAdmin || (owner != wizardLocalAdmin && owner != c.admin) {
 			return nil, bad
 		}
+		if c.installation != "" {
+			if !bundleSum.MatchString(c.installation) {
+				return nil, bad
+			}
+			desired["TONGMUN_INSTALL_ID"] = c.installation
+		}
 		secret, key, from = googleSecret, "TONGMUN_OIDC_ALLOWED_EMAILS", googleSecret
 		mark(domainKey, c.domain)
 		if owner == wizardLocalAdmin {
@@ -286,7 +295,7 @@ func modePatch(dep obj, c modeChoice, owner string) ([]byte, error) {
 			if word(ref, "name") != secret || word(ref, "key") != key {
 				replace(path, obj{"name": name, "valueFrom": obj{"secretKeyRef": obj{"name": secret, "key": key}}})
 			}
-		case "TONGMUN_LOCAL_PORT", "TONGMUN_LOCAL_ADMIN", "TONGMUN_REMOTE_ADMIN":
+		case "TONGMUN_LOCAL_PORT", "TONGMUN_LOCAL_ADMIN", "TONGMUN_REMOTE_ADMIN", "TONGMUN_INSTALL_ID":
 			if val, ok := desired[name]; !ok {
 				ops = append(ops, obj{"op": "remove", "path": path})
 			} else if word(v, "value") != val {
@@ -297,7 +306,7 @@ func modePatch(dep obj, c modeChoice, owner string) ([]byte, error) {
 	if !found {
 		return nil, bad
 	}
-	for _, name := range []string{"TONGMUN_LOCAL_ADMIN", "TONGMUN_LOCAL_PORT", "TONGMUN_REMOTE_ADMIN"} {
+	for _, name := range []string{"TONGMUN_LOCAL_ADMIN", "TONGMUN_LOCAL_PORT", "TONGMUN_REMOTE_ADMIN", "TONGMUN_INSTALL_ID"} {
 		if val, ok := desired[name]; ok && !seen[name] {
 			set(base+"env/-", obj{"name": name, "value": val})
 		}

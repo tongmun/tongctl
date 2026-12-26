@@ -2,6 +2,8 @@ package desk
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -160,6 +162,11 @@ func (s *initSession) remoteMode(ctx context.Context, c modeChoice, fresh bool) 
 			return err
 		}
 	}
+	// 새 파드가 시작되기 전에 이번 실행의 식별자와 최초 허용 시각을 정한다.
+	var raw [32]byte
+	rand.Read(raw[:])
+	c.installation = hex.EncodeToString(raw[:])
+	s.attempt = installAttempt{id: c.installation, start: s.now().UTC()}
 	if err := s.switchGateway(ctx, c, fresh); err != nil {
 		return err
 	}
