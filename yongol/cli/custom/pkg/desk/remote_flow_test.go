@@ -308,3 +308,32 @@ func TestRemoteVerifiedCloudPath(t *testing.T) {
 		t.Fatal(written)
 	}
 }
+
+func TestAWSInputCanBeReopened(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux CLI")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "aws"), []byte(`#!/bin/sh
+set -eu
+test "$4" = file:///dev/stdin
+a=$(/bin/cat /dev/stdin)
+b=$(/bin/cat /dev/stdin)
+test -n "$a"
+test "$a" = "$b"
+printf %s "$b"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	s := &initSession{desk: desk{out: &bytes.Buffer{}}, reader: bufio.NewScanner(strings.NewReader("default\n"))}
+	a, _, err := s.awsProfile(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"StackName":"trial"}`)
+	got, err := a.write(t.Context(), body, "cloudformation", "create-stack", "--cli-input-json", "file:///dev/stdin")
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatal("CloudFormation 입력 재열기 실패", err)
+	}
+}

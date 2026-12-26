@@ -1,13 +1,13 @@
 package desk
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -75,7 +75,24 @@ func (s *initSession) awsProfile(ctx context.Context) (remoteInspection, string,
 		}
 		args = append(args, "--profile", profile, "--output", "json", "--no-cli-pager", "--no-cli-auto-prompt")
 		cmd := exec.CommandContext(ctx, path, args...)
-		cmd.Stdin = bytes.NewReader(body)
+		// AWS CLI v2는 JSON 파일을 다시 연다. 파이프 대신 이름을 즉시 제거한 파일을 넘긴다.
+		if body != nil {
+			f, err := os.CreateTemp("", "tongctl-stack-*.json")
+			if err != nil {
+				return nil, err
+			}
+			defer f.Close()
+			if err = os.Remove(f.Name()); err != nil {
+				return nil, err
+			}
+			if _, err = f.Write(body); err != nil {
+				return nil, err
+			}
+			if _, err = f.Seek(0, 0); err != nil {
+				return nil, err
+			}
+			cmd.Stdin = f
+		}
 		data, err := cmd.Output()
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
