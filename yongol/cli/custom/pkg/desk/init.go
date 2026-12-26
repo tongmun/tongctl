@@ -292,6 +292,11 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	if err != nil {
 		return err
 	}
+	if s.choice.mode == "remote" && managed {
+		if resumed, e := s.resumeRemote(ctx, bundle.Digest); e != nil || resumed {
+			return e
+		}
+	}
 	raw, err = s.call(ctx, nil, "version", "-o", "json")
 	var version obj
 	if err != nil || json.Unmarshal(raw, &version) != nil || word(child(version, "serverVersion"), "gitVersion") == "" {
@@ -712,4 +717,33 @@ func (s *initSession) wait(parent context.Context, r installResource) error {
 			return errors.New("준비 증거를 기다리다 중단됨. 이미지, 인증서, Secret 참조, 권한 및 readiness를 확인하세요")
 		}
 	}
+}
+
+// 원격 전환 이후 Deployment는 최초 비공개 설치 명세와 다르다.
+// 같은 설치라면 비공개 초기화 Job을 반복하지 않고 AWS와 로그인 검증부터 재개한다.
+func (s *initSession) resumeRemote(ctx context.Context, digest string) (bool, error) {
+	dep, err := s.get(ctx, gatewayResource)
+	if err != nil {
+		return false, err
+	}
+	ann := child(dep, "metadata", "annotations")
+	if word(ann, modeKey) == "" {
+		return false, nil
+	}
+	owner, e := s.inputExists(ctx, inputResource("ConfigMap/roleman/roleman-access"), bootstrapID(s.uid, s.admin, digest))
+	if e != nil {
+		return false, e
+	}
+	login, e := s.inputExists(ctx, inputResource("tongmun/"+googleSecret), bootstrapID(s.uid, s.admin, s.choice.domain))
+	if e != nil {
+		return false, e
+	}
+	facts := tm.NewContext()
+	facts.Set("remote", obj{"domain": word(ann, modeKey) == "remote" && word(ann, domainKey) == s.choice.domain, "owner": owner, "login": login})
+	score, _ := policy.CheckingResumeRemote(facts, nil)
+	if score <= 0 {
+		return false, errors.New("기존 운영 모드·도메인·관리자·설치 묶음이 일치하지 않습니다. 기존 설치는 tongctl mode로 확인하세요")
+	}
+	fmt.Fprintln(s.out, "기존 원격 설치를 확인했습니다. 초기화 작업을 반복하지 않고 AWS 연결과 관리자 인증을 다시 검증합니다.")
+	return true, nil
 }

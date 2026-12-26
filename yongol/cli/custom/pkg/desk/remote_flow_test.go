@@ -337,3 +337,43 @@ printf %s "$b"
 		t.Fatal("CloudFormation 입력 재열기 실패", err)
 	}
 }
+
+func TestRemoteRetryIdentity(t *testing.T) {
+	for _, missing := range []string{"", "domain", "owner", "login", "new"} {
+		s, out := wizardSession("", "admin@example.org", 0)
+		s.uid = "test"
+		s.choice = modeChoice{mode: "remote", domain: "tm.example.org", admin: s.admin}
+		s.run = func(_ context.Context, data []byte, args ...string) ([]byte, error) {
+			if len(data) != 0 || args[3] != "get" {
+				t.Fatal("unexpected mutation", args)
+			}
+			switch args[4] {
+			case "deployment":
+				if missing == "new" {
+					return nil, nil
+				}
+				domain := s.choice.domain
+				if missing == "domain" {
+					domain = "other.example.org"
+				}
+				return json.Marshal(obj{"metadata": obj{"annotations": obj{modeKey: "remote", domainKey: domain}}})
+			case "configmap":
+				if missing == "owner" {
+					return nil, nil
+				}
+				return []byte(bootstrapID(s.uid, s.admin, "bundle") + ":true:live"), nil
+			case "secret":
+				if missing == "login" {
+					return nil, nil
+				}
+				return []byte(bootstrapID(s.uid, s.admin, s.choice.domain) + ":true:live"), nil
+			}
+			t.Fatal(args)
+			return nil, nil
+		}
+		resumed, err := s.resumeRemote(t.Context(), "bundle")
+		if resumed != (missing == "") || (err == nil) != (missing == "" || missing == "new") {
+			t.Fatal(missing, resumed, err, out)
+		}
+	}
+}
