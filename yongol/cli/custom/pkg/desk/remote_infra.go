@@ -319,6 +319,9 @@ func (a *remoteSite) provision(ctx context.Context, uid string) error {
 			return errors.New("바스티온 초기 설정이 CloudFormation 파라미터 상한을 넘습니다")
 		}
 		params := map[string]string{"Domain": a.domain, "HostedZoneId": a.zone, "HomeCidr": cidr, "ImageId": a.image, "UserData": data}
+		if a.cloud == "eks" {
+			params["WorkerBoot"] = workerBoot(key)
+		}
 		a.host, err = a.apply(ctx, hostRegion, a.host, params)
 		if err != nil {
 			return err

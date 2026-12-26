@@ -71,7 +71,7 @@ Linux 또는 systemd가 실행 중인 WSL에서 공식 배포판 `tongctl`을 �
 tongctl init
 ```
 
-**설치 방식을 먼저 선택한다.** 고급 설치는 AWS 계정과 Route 53 공개 호스팅 영역부터 점검한다. 새 PC에 Kubernetes가 없으면 그다음에 k3s 설치 여부를 묻는다. Enter 또는 `y`로 승인한다. `n` 또는 입력 종료 시 중단한다. 관리자 비밀번호는 sudo가 터미널에서 직접 받는다. 승인한 설치는 k3s 서버를 부팅 시 자동 실행하도록 설정한다. 실행 옵션은 `server --disable=traefik --node-name=tongmun`이다. 설치 후 최대 3분간 `tongmun` 노드의 Ready 상태를 기다린 뒤 통문 설치 마법사를 계속한다. 이후 통문 설치를 취소해도 설치된 k3s는 유지된다.
+**설치 방식을 먼저 선택한다.** 고급 설치는 AWS 계정과 Route 53 공개 호스팅 영역부터 점검한다. 로컬 또는 고급 3에서 새 PC에 Kubernetes가 없으면 그다음에 k3s 설치 여부를 묻는다. Enter 또는 `y`로 승인한다. `n` 또는 입력 종료 시 중단한다. 관리자 비밀번호는 sudo가 터미널에서 직접 받는다. 승인한 설치는 k3s 서버를 부팅 시 자동 실행하도록 설정한다. 실행 옵션은 `server --disable=traefik --node-name=tongmun`이다. 설치 후 최대 3분간 `tongmun` 노드의 Ready 상태를 기다린 뒤 통문 설치 마법사를 계속한다. 이후 통문 설치를 취소해도 설치된 k3s는 유지된다.
 
 - [공식 스크립트](https://get.k3s.io/)는 [검토한 설치본](https://github.com/k3s-io/k3s/blob/9c065849737a9fb87e82cb63b242531f35c644aa/install.sh)의 SHA256 `458e9226b72420fb539266cb4bed47f1c8f2d0332ce17da5aff4811ba4bd6985`와 대조한다. 값이 달라지면 실행하지 않는다. 이때 최신 tongctl 배포판을 확인한다. k3s 서버 버전은 공식 스크립트의 stable 채널을 따른다.
 - 기존 Kubernetes 도구, 접속 설정, 부분 설치 흔적이나 접근 오류가 있으면 k3s를 자동 설치하지 않는다. 기존 설치의 상태와 권한을 확인한다. `--bundle`도 k3s 설치를 제안하지 않는다.
@@ -92,16 +92,20 @@ tongctl init
 | 번호 | 구성 | 지원 |
 |---|---|---|
 | 1 | EC2 한 대에 k3s 설치 | 구현 · 유료 통합 검증 전 |
-| 2 | EKS와 워커 노드 2개 | 준비 중 |
+| 2 | EKS와 워커 노드 2개 | 구현 · 유료 통합 검증 전 |
 | 3 | 로컬 컴퓨터와 t4g.nano 바스티온 연결 | 아래 절차 사용 |
 
-2번은 AWS 자원을 만들기 전에 종료한다. 기존 설치의 `tongctl mode remote`는 3번으로 바로 진입한다.
+기존 설치의 `tongctl mode remote`는 3번으로 바로 진입한다.
 
 **고급 1**은 이 PC의 Kubernetes를 사용하지 않는다. AWS CLI v2와 OpenSSH가 필요하다. Route 53 위임·기존 자원과 서명 이미지 검사, 유료 자원 승인을 거쳐 서울의 AL2023 x86_64 t3.large 한 대에 k3s와 원본 서버를 둔다. gp3 48 GiB와 공인 IPv4, VPC·로그·DNS 검증 역할을 포함한다. 최초 부팅 콘솔에서 호스트 키를 고정하고 전용 SSH 키로 관리자 명령을 실행한다. 키는 이 PC의 사용자 설정 폴더 아래 tongctl 전용 폴더에 보관한다. 이 키를 잃으면 자동 재접속할 수 없다. 이미지 가져오기와 비공개 설치 후 EC2 systemd 서비스가 GateMan에 상호 TLS로 연결한다. PC를 종료해도 연결을 유지한다. 단일 인스턴스 장애 시 DB와 제어부도 중단된다.
 
-같은 AWS 계정·구성·도메인·관리자와 묶음으로 다시 실행한다. 관리 중인 스택만 재사용하고 기존 k3s를 재설치하지 않는다. 로그인 검증 실패 시 원격 중계와 외부 경로 차단을 시도한다. 스택·디스크를 자동 삭제하지 않으므로 중단 중에도 비용이 든다.
+**고급 2**는 서울 EKS와 두 가용 영역에 걸친 관리형 노드 그룹을 준비한다. t3.large 워커 수는 2대로 고정한다. CloudFront VPC 원본과 GateMan 중계용 t3.small 한 대를 별도로 두며 K3s는 설치하지 않는다. EKS 제어부, EC2 세 대, 공인 IPv4 세 개, 암호화 gp3 루트 볼륨 각 48 GiB, PVC와 로그 등 비용이 추가된다. AWS CLI v2·OpenSSH와 클러스터 버전에 맞는 Linux amd64 kubectl이 필요하다. 설치에 사용한 kubectl은 전용 원본 서버에도 복사한다. 기본 kubeconfig는 변경하지 않는다.
 
-**고급 3** 새 설치는 `tongctl init`에서 **2**를 선택한다. 중간에 `tongctl mode remote`를 따로 실행할 필요가 없다. SSH 도구와 systemd 사용자 세션을 k3s 설치 전에 점검한다. TRMan 초기 명부에는 실제로 선택한 구성요소 버전을 기록하며 로컬 전용 화면 권한은 부여하지 않는다.
+EKS API는 VPC 안과 관리자 IPv4에서 접근한다. 클러스터 생성 주체가 설치 관리자다. 원본 IAM 역할은 GateMan 전용 Secret 조회, 해당 네임스페이스의 포트 포워딩과 대상 확인 권한을 쓴다. 두 워커의 소유·Ready·EC2 호스트 키를 확인한 뒤 이미지 가져오기 전용 SSH 명령으로 서명 이미지를 전달한다. [VPC CNI의 NetworkPolicy](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy-configure.html)와 [Pod Identity 기반 EBS CSI 애드온](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-eks-addon.html)을 사용한다. [관리형 워커 시작 템플릿](https://docs.aws.amazon.com/eks/latest/userguide/launch-templates.html)의 사용자 데이터에는 공개키만 포함한다. 워커 교체 시에는 동일한 구성으로 다시 실행해 새 노드로 이미지를 가져와야 한다. DB 고가용성을 보장하지 않는다. PVC용 gp3는 Retain이므로 스택 정리 후에도 별도 확인·정리가 필요하다.
+
+**고급 1·2 복구**는 같은 AWS 계정·구성·도메인·관리자와 묶음으로 다시 실행한다. 관리 중인 스택만 재사용하고 기존 k3s를 재설치하지 않는다. 로그인 검증 실패 시 원격 중계와 외부 경로 차단을 시도한다. 스택·디스크를 자동 삭제하지 않으므로 중단 중에도 비용이 든다.
+
+**고급 3** 새 설치는 `tongctl init`에서 **2 → 3**을 선택한다. 중간에 `tongctl mode remote`를 따로 실행할 필요가 없다. SSH 도구와 systemd 사용자 세션을 k3s 설치 전에 점검한다. TRMan 초기 명부에는 실제로 선택한 구성요소 버전을 기록하며 로컬 전용 화면 권한은 부여하지 않는다.
 
 관리자 IP 허용 직후 DNS·원본 연결 지연, HTTP 403 또는 5xx가 발생하면 같은 실행에서 최대 21회 재확인한다. 로그인 전 홈이 공개되어 있으면 즉시 중단한다. Google 로그인과 2단계 인증, FrontMan 홈 확인을 마쳐야 성공으로 표시한다.
 

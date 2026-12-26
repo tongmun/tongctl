@@ -298,6 +298,16 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	}
 	if s.choice.mode == "remote" && managed {
 		if resumed, e := s.resumeRemote(ctx, bundle.Digest); e != nil || resumed {
+			// 관리형 워커 교체 시 검증된 이미지가 새 노드의 containerd에 아직 없을 수 있다.
+			if resumed && e == nil && s.cloudHost != nil && len(s.cloudHost.workers) > 0 {
+				if len(files) == 0 {
+					return errImageLayout
+				}
+				if err := s.approveRemote(ctx, "두 EKS 워커에 서명 이미지를 다시 가져오시겠습니까?"); err != nil {
+					return err
+				}
+				return s.cloudHost.importImages(ctx, files)
+			}
 			return e
 		}
 	}

@@ -34,7 +34,7 @@ esac
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	for _, option := range []string{"1", "3"} {
+	for _, option := range []string{"1", "2", "3"} {
 		for _, access := range []string{"yes", "no"} {
 			t.Setenv("DENIED", access)
 			var out bytes.Buffer

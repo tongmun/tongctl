@@ -1,0 +1,54 @@
+{
+ "SecondSubnet": {
+   "Type":"AWS::EC2::Subnet",
+   "Properties":{"VpcId":{"Ref":"Network"},"CidrBlock":"10.0.1.0/24","MapPublicIpOnLaunch":true,
+     "AvailabilityZone":{"Fn::Select":[1,{"Fn::GetAZs":""}]}}
+ },
+ "SecondRoutes":{"Type":"AWS::EC2::SubnetRouteTableAssociation","Properties":{"RouteTableId":{"Ref":"Routes"},"SubnetId":{"Ref":"SecondSubnet"}}},
+ "ClusterRole":{"Type":"AWS::IAM::Role","Properties":{
+   "AssumeRolePolicyDocument":{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"eks.amazonaws.com"},"Action":"sts:AssumeRole"}]},
+   "ManagedPolicyArns":["arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"]
+ }},
+ "WorkerRole":{"Type":"AWS::IAM::Role","Properties":{
+   "AssumeRolePolicyDocument":{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]},
+   "ManagedPolicyArns":["arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy","arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryPullOnly","arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy"]
+ }},
+ "Cluster":{"Type":"AWS::EKS::Cluster","DependsOn":["SubnetRoutes","SecondRoutes","Outbound"],"Properties":{
+   "RoleArn":{"Fn::GetAtt":["ClusterRole","Arn"]},
+   "AccessConfig":{"AuthenticationMode":"API_AND_CONFIG_MAP","BootstrapClusterCreatorAdminPermissions":true},
+   "ResourcesVpcConfig":{"SubnetIds":[{"Ref":"Subnet"},{"Ref":"SecondSubnet"}],"EndpointPrivateAccess":true,"EndpointPublicAccess":true,"PublicAccessCidrs":[{"Ref":"HomeCidr"}]}
+ }},
+ "OriginAPI":{"Type":"AWS::EC2::SecurityGroupIngress","Properties":{
+   "GroupId":{"Fn::GetAtt":["Cluster","ClusterSecurityGroupId"]},"SourceSecurityGroupId":{"Fn::GetAtt":["BastionGroup","GroupId"]},"IpProtocol":"tcp","FromPort":443,"ToPort":443
+ }},
+ "OriginIdentity":{"Type":"AWS::EKS::AccessEntry","Properties":{
+   "ClusterName":{"Ref":"Cluster"},"PrincipalArn":{"Fn::GetAtt":["AcmeRole","Arn"]},"KubernetesGroups":["tongmun-origin"]
+ }},
+ "WorkerSSH":{"Type":"AWS::EC2::SecurityGroup","Properties":{
+   "GroupDescription":"Tongmun image import from installer IPv4 only","VpcId":{"Ref":"Network"},
+   "SecurityGroupIngress":[{"IpProtocol":"tcp","FromPort":22,"ToPort":22,"CidrIp":{"Ref":"HomeCidr"}}]
+ }},
+ "WorkerLaunch":{"Type":"AWS::EC2::LaunchTemplate","Properties":{"LaunchTemplateData":{
+   "SecurityGroupIds":[{"Fn::GetAtt":["Cluster","ClusterSecurityGroupId"]},{"Fn::GetAtt":["WorkerSSH","GroupId"]}],
+   "MetadataOptions":{"HttpTokens":"required","HttpPutResponseHopLimit":1},
+   "BlockDeviceMappings":[{"DeviceName":"/dev/xvda","Ebs":{"VolumeSize":48,"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":true}}],
+   "UserData":{"Ref":"WorkerBoot"}
+ }}},
+ "Workers":{"Type":"AWS::EKS::Nodegroup","Properties":{
+   "ClusterName":{"Ref":"Cluster"},"Subnets":[{"Ref":"Subnet"},{"Ref":"SecondSubnet"}],"NodeRole":{"Fn::GetAtt":["WorkerRole","Arn"]},
+   "AmiType":"AL2023_x86_64_STANDARD","InstanceTypes":["t3.large"],"ScalingConfig":{"MinSize":2,"DesiredSize":2,"MaxSize":2},
+   "LaunchTemplate":{"Id":{"Ref":"WorkerLaunch"},"Version":{"Fn::GetAtt":["WorkerLaunch","LatestVersionNumber"]}}
+ }},
+ "NetworkPolicy":{"Type":"AWS::EKS::Addon","DependsOn":"Workers","Properties":{
+   "ClusterName":{"Ref":"Cluster"},"AddonName":"vpc-cni","ResolveConflicts":"OVERWRITE","ConfigurationValues":"{\"enableNetworkPolicy\":\"true\"}"
+ }},
+ "PodIdentity":{"Type":"AWS::EKS::Addon","DependsOn":"Workers","Properties":{"ClusterName":{"Ref":"Cluster"},"AddonName":"eks-pod-identity-agent"}},
+ "VolumeRole":{"Type":"AWS::IAM::Role","Properties":{
+   "AssumeRolePolicyDocument":{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"pods.eks.amazonaws.com"},"Action":["sts:AssumeRole","sts:TagSession"],
+    "Condition":{"StringEquals":{"aws:RequestTag/kubernetes-namespace":"kube-system","aws:RequestTag/kubernetes-service-account":"ebs-csi-controller-sa","aws:RequestTag/eks-cluster-name":{"Ref":"Cluster"}}}}]},
+   "ManagedPolicyArns":["arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy"]
+ }},
+ "Volumes":{"Type":"AWS::EKS::Addon","DependsOn":"PodIdentity","Properties":{
+   "ClusterName":{"Ref":"Cluster"},"AddonName":"aws-ebs-csi-driver","PodIdentityAssociations":[{"RoleArn":{"Fn::GetAtt":["VolumeRole","Arn"]},"ServiceAccount":"ebs-csi-controller-sa"}]
+ }}
+}

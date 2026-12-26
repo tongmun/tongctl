@@ -29,7 +29,14 @@ func (s *initSession) startCloudGate(ctx context.Context) error {
 	if _, err = h.command(ctx, f, "sudo -n install -m 0700 /dev/stdin /usr/local/sbin/tongctl-next && sudo -n mv /usr/local/sbin/tongctl-next /usr/local/sbin/tongctl-origin"); err != nil {
 		return errors.New("EC2 중계 프로그램 전송 실패")
 	}
-	script := strings.NewReplacer("@KUBE@", h.kubectl, "@UID@", s.uid, "@CTX@", s.current, "@DOMAIN@", s.choice.domain).Replace(cloudUnit)
+	unit := cloudUnit
+	if s.choice.cloud == "eks" {
+		if err = s.eksOriginRole(ctx); err != nil {
+			return err
+		}
+		unit = strings.Replace(unit, "[Service]", "[Service]\nEnvironment=KUBECONFIG=/etc/tongmun-eks.json", 1)
+	}
+	script := strings.NewReplacer("@KUBE@", h.kubectl, "@UID@", s.uid, "@CTX@", s.current, "@DOMAIN@", s.choice.domain).Replace(unit)
 	if _, err = h.command(ctx, strings.NewReader(script), "sudo -n /bin/bash -se"); err != nil {
 		return errors.New("EC2 GateMan 중계 시작 실패")
 	}

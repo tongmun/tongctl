@@ -19,6 +19,8 @@ import (
 type cloudHost struct {
 	ssh     []string
 	kubectl string
+	workers []*cloudHost
+	worker  bool
 }
 type cloudRelease struct {
 	bundle   *initBundle
@@ -31,7 +33,7 @@ func (r cloudRelease) resolve(context.Context) (*initBundle, []imageAsset, error
 
 func (s *initSession) installCloud(ctx context.Context, o options) (err error) {
 	a := s.remote
-	if a == nil || a.cloud != "ec2" || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+	if a == nil || (a.cloud != "ec2" && a.cloud != "eks") || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		return errors.New("고급 AWS 설치는 Linux amd64에서 실행하세요")
 	}
 	// 신규 클러스터의 UID가 나오기 전부터 계정·구성·도메인과 관리자에 소유권을 묶는다.
@@ -50,7 +52,13 @@ func (s *initSession) installCloud(ctx context.Context, o options) (err error) {
 		return err
 	}
 	var installer []byte
-	if a.host.StackId == "" {
+	var client string
+	if a.cloud == "eks" {
+		client, err = eksClient()
+		if err != nil {
+			return err
+		}
+	} else if a.host.StackId == "" {
 		installer, err = fetchInstaller(ctx, http.DefaultTransport, installerSHA256)
 		if err != nil {
 			return err
@@ -70,10 +78,18 @@ func (s *initSession) installCloud(ctx context.Context, o options) (err error) {
 	if err = a.connect(ctx, s); err != nil {
 		return err
 	}
-	if err = s.cloudHost.setup(ctx, installer); err != nil {
-		return err
+	if a.cloud == "eks" {
+		cleanup, e := s.setupEKS(ctx, client)
+		if e != nil {
+			return e
+		}
+		defer cleanup()
+	} else {
+		if err = s.cloudHost.setup(ctx, installer); err != nil {
+			return err
+		}
+		s.run = s.cloudHost.run
 	}
-	s.run = s.cloudHost.run
 	if err = s.prepareInstall(ctx, o, cloudRelease{bundle, archives}); err != nil {
 		return err
 	}
@@ -81,7 +97,11 @@ func (s *initSession) installCloud(ctx context.Context, o options) (err error) {
 }
 
 func (a *remoteSite) explainCloud(out io.Writer, action string) {
-	fmt.Fprintf(out, "%s    %s · 서울 VPC·라우팅·보안 그룹, EC2 t3.large 1대(k3s·HTTPS 원본), 암호화 EBS gp3 48 GiB, 공인 IPv4, VPC Flow Logs·CloudWatch, DNS 검증과 로그용 IAM 역할\n", action, a.stackName(hostRegion))
+	if a.cloud == "eks" {
+		fmt.Fprintf(out, "%s    %s · 서울 EKS 제어부·관리형 t3.large 워커 2대, 원본 t3.small 1대, 2개 AZ·VPC·공인 IPv4 3개, 암호화 gp3 48 GiB씩 및 PVC, VPC CNI·EBS CSI·Pod Identity, IAM 역할·CloudWatch 로그. 클러스터 생성자가 설치 관리자이며 원본 역할은 GateMan 중계와 kube-system 식별용입니다. EKS API는 외부에서 관리자 IP만 허용합니다.\n", action, a.stackName(hostRegion))
+	} else {
+		fmt.Fprintf(out, "%s    %s · 서울 VPC·라우팅·보안 그룹, EC2 t3.large 1대(k3s·HTTPS 원본), 암호화 EBS gp3 48 GiB, 공인 IPv4, VPC Flow Logs·CloudWatch, DNS 검증과 로그용 IAM 역할\n", action, a.stackName(hostRegion))
+	}
 	fmt.Fprintln(out, "이 PC에 저장하는 전용 SSH 키로 인스턴스 관리자 권한을 사용합니다. 인스턴스에서 GateMan 중계가 부팅 시 자동 실행됩니다. EC2·EBS·IPv4·로그·WAF·전송량 요금 https://calculator.aws/")
 }
 
@@ -97,6 +117,9 @@ func (a *remoteSite) template(region string) string {
 	host := child(doc, "Resources", "Bastion", "Properties")
 	host["InstanceType"] = "t3.large"
 	child(object(array(host, "BlockDeviceMappings")[0]), "Ebs")["VolumeSize"] = 48
+	if a.cloud == "eks" && !eksTemplate(doc) {
+		return ""
+	}
 	data, _ := json.Marshal(doc)
 	return string(data)
 }
@@ -185,13 +208,25 @@ func (h *cloudHost) setup(ctx context.Context, installer []byte) error {
 }
 
 func (h *cloudHost) importImages(ctx context.Context, files []string) error {
+	if len(h.workers) > 0 {
+		for _, worker := range h.workers {
+			if err := worker.importImages(ctx, files); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	for i, path := range files {
 		f, err := openImage(ctx, path, 0)
 		if err != nil {
 			return err
 		}
 		child, cancel := context.WithTimeout(ctx, 10*time.Minute)
-		_, err = h.command(child, f, "sudo -n /usr/local/bin/k3s ctr -n k8s.io images import --local -")
+		cmd := "sudo -n /usr/local/bin/k3s ctr -n k8s.io images import --local -"
+		if h.worker {
+			cmd = "sudo -n /usr/bin/ctr -n k8s.io images import --local -"
+		}
+		_, err = h.command(child, f, cmd)
 		cancel()
 		f.Close()
 		if err != nil {
