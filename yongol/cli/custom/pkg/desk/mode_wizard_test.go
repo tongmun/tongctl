@@ -58,7 +58,7 @@ func TestModeWizardDefault(t *testing.T) {
 }
 
 func TestModeWizardRemote(t *testing.T) {
-	s, out := wizardSession("2\n\ninvalid\nlocal@localhost.invalid\nAdmin@Example.COM\nhttps://demo.example.com\nDemo.Example.COM\n", "", 0)
+	s, out := wizardSession("2\n9\n3\n\ninvalid\nlocal@localhost.invalid\nAdmin@Example.COM\nhttps://demo.example.com\nDemo.Example.COM\n", "", 0)
 	got, err := s.chooseMode(t.Context(), "")
 	want := modeChoice{mode: "remote", admin: "admin@example.com", domain: "demo.example.com"}
 	if err != nil || got != want || !strings.Contains(out.String(), "https://demo.example.com/v1/login") || s.admin != "" {
@@ -88,7 +88,7 @@ func TestModeWizardDomain(t *testing.T) {
 }
 
 func TestModeWizardStop(t *testing.T) {
-	for _, input := range []string{"", "\n", "q\n", "1\nq\n", "2\nq\n", "2\nadmin@example.com\nq\n"} {
+	for _, input := range []string{"", "\n", "q\n", "1\nq\n", "2\nq\n", "2\n3\nadmin@example.com\nq\n"} {
 		s, _ := wizardSession(input, "", 0)
 		if _, err := s.chooseMode(t.Context(), ""); err == nil {
 			t.Errorf("accepted %q", input)
@@ -99,5 +99,15 @@ func TestModeWizardStop(t *testing.T) {
 	cancel()
 	if _, err := s.chooseMode(ctx, ""); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestModeAdvancedUnavailable(t *testing.T) {
+	for _, option := range []string{"1", "2"} {
+		s, out := wizardSession("2\n"+option+"\n", "", 0)
+		_, err := s.chooseMode(t.Context(), "")
+		if err == nil || !strings.Contains(err.Error(), "준비 중") || !strings.Contains(out.String(), "CloudFront") || strings.Contains(out.String(), "이메일") {
+			t.Fatal(err, out)
+		}
 	}
 }

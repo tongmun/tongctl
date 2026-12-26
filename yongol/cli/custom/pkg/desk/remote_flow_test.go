@@ -37,9 +37,9 @@ esac
 	for _, access := range []string{"yes", "no"} {
 		t.Setenv("DENIED", access)
 		var out bytes.Buffer
-		d := desk{out: &out, in: strings.NewReader("2\nadmin@example.com\njw.tongmun.com\n\n")}
+		d := desk{out: &out, in: strings.NewReader("2\n3\nadmin@example.com\njw.tongmun.com\n\n")}
 		err := initialize(t.Context(), d, options{})
-		if err == nil || strings.Contains(out.String(), "k3s") || strings.Contains(out.String(), "유료 자원") {
+		if err == nil || strings.Contains(strings.ReplaceAll(out.String(), "인스턴스에 k3s 설치 (준비 중)", ""), "k3s") || strings.Contains(out.String(), "유료 자원") {
 			t.Fatal(err, out.String())
 		}
 		if access == "yes" {

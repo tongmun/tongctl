@@ -33,7 +33,28 @@ func (s *initSession) chooseMode(ctx context.Context, target string) (modeChoice
 		case "", "1", "local":
 			target = "local"
 		case "2", "remote":
-			target = "remote"
+			for target == "" {
+				choice, err := s.modeAnswer(ctx, `고급 설치 방식을 선택하세요.
+
+1. AWS EC2 인스턴스에 k3s 설치 (준비 중)
+2. AWS EKS와 워커 노드 2개 사용 (준비 중)
+3. 로컬 컴퓨터를 AWS 바스티온(t4g.nano)을 통해 연결
+
+세 방식 모두 CloudFront와 AWS WAF를 사용하며 AWS 이용 요금이 발생합니다.
+
+선택 [1/2/3] · 취소 [q]`)
+				if err != nil {
+					return modeChoice{}, err
+				}
+				switch choice {
+				case "3":
+					target = "remote"
+				case "1", "2":
+					return modeChoice{}, errors.New("선택한 고급 설치 방식은 준비 중입니다. 설치를 시작하지 않았습니다")
+				default:
+					fmt.Fprintln(s.out, "1, 2, 3 중 하나를 선택하세요.")
+				}
+			}
 		default:
 			fmt.Fprintln(s.out, "1 또는 2를 선택하세요.")
 		}

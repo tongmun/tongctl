@@ -160,7 +160,7 @@ func (s *initSession) proposeK3s(o options) error {
 	}
 	guide := "아래 Google 계정을 통문의 최초 관리자로 등록합니다."
 	if o.str("email") == "" {
-		guide = `로컬 설치는 이메일 없이 시작합니다. 고급 설치를 선택하면 Google 계정을 입력합니다.`
+		guide = `로컬 설치는 이메일 없이 시작합니다. 고급 설치는 AWS 구성을 선택한 뒤 Google 계정을 입력합니다.`
 	}
 	_, err := fmt.Fprintf(s.out, `[!] 사용할 Kubernetes 도구 또는 컨텍스트를 찾지 못했습니다.
 
