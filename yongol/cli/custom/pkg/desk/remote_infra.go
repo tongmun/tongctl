@@ -26,7 +26,7 @@ var awsMissingStack = errors.New("CloudFormation 스택 없음")
 type remoteSite struct {
 	remoteInspection
 	profile, accountID, zone, domain   string
-	owner, homeIP, image               string
+	owner, homeIP, image, cloud        string
 	host, edge                         siteStack
 	approved, verified, publicApproved bool
 }
@@ -125,7 +125,7 @@ func (a *remoteSite) inspectTemplate(ctx context.Context, st siteStack, region s
 			return errors.New("스택 원본 템플릿을 확인하지 못했습니다")
 		}
 	}
-	if json.Unmarshal([]byte(remoteStackTemplate(region == edgeRegion)), &want) != nil || !reflect.DeepEqual(got, want) {
+	if json.Unmarshal([]byte(a.template(region)), &want) != nil || !reflect.DeepEqual(got, want) {
 		return errors.New("기존 스택 템플릿이 이 tongctl의 관리 대상과 다릅니다. 덮어쓰지 않았습니다")
 	}
 	return nil
@@ -167,7 +167,7 @@ func (a *remoteSite) apply(ctx context.Context, region string, old siteStack, pa
 		values = append(values, obj{"ParameterKey": key, "ParameterValue": params[key]})
 	}
 	if old.StackId == "" {
-		in["TemplateBody"] = remoteStackTemplate(region == edgeRegion)
+		in["TemplateBody"] = a.template(region)
 		in["Tags"] = []obj{{"Key": "TongmunOwner", "Value": a.owner}}
 	} else {
 		if err = a.inspectTemplate(ctx, old, region); err != nil {
@@ -242,11 +242,15 @@ func (a *remoteSite) inventory(ctx context.Context, uid string) error {
 		if a.edge.StackId != "" {
 			return errors.New("기존 바스티온 스택이 없습니다. 외부 구성을 확인하세요")
 		}
-		if err = a.read(ctx, &a.image, "ssm:GetParameter", "arn:aws:ssm:"+hostRegion+"::parameter"+hostImage, "ssm", "get-parameter", "--region", hostRegion, "--name", hostImage, "--query", "Parameter.Value"); err != nil {
+		image := hostImage
+		if a.cloud != "" {
+			image = strings.Replace(image, "arm64", "x86_64", 1)
+		}
+		if err = a.read(ctx, &a.image, "ssm:GetParameter", "arn:aws:ssm:"+hostRegion+"::parameter"+image, "ssm", "get-parameter", "--region", hostRegion, "--name", image, "--query", "Parameter.Value"); err != nil {
 			return err
 		}
 		if !strings.HasPrefix(a.image, "ami-") || !awsResourceID.MatchString(a.image) {
-			return errors.New("공식 AL2023 ARM64 AMI를 확인하지 못했습니다")
+			return errors.New("공식 AL2023 AMI를 확인하지 못했습니다")
 		}
 	}
 	if a.edge.StackId != "" {
@@ -294,7 +298,11 @@ func (a *remoteSite) provision(ctx context.Context, uid string) error {
 		if e != nil {
 			return e
 		}
-		boot, e := relayUserData(key, a.homeIP, a.domain, a.zone)
+		bootFn := relayUserData
+		if a.cloud != "" {
+			bootFn = cloudUserData
+		}
+		boot, e := bootFn(key, a.homeIP, a.domain, a.zone)
 		if e != nil {
 			return e
 		}

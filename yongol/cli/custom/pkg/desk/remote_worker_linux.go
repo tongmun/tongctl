@@ -10,9 +10,10 @@ func init() {
 		stat, ok := info.Sys().(*syscall.Stat_t)
 		return ok && int(stat.Uid) == os.Getuid()
 	}
-	if len(os.Args) == 1 && os.Getenv(workerMarker) == "1" {
+	origin := os.Getenv(workerMarker) == "origin" && os.Geteuid() == 0
+	if len(os.Args) == 1 && (os.Getenv(workerMarker) == "1" || origin) {
 		_ = os.Unsetenv(workerMarker)
-		if workerMain() != nil {
+		if workerMain(origin) != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)

@@ -69,6 +69,7 @@ type initSession struct {
 	previousPort      int
 	choice            modeChoice
 	remote            *remoteSite
+	cloudHost         *cloudHost
 	desk
 	reader       *bufio.Scanner
 	run          kubeRun
@@ -97,6 +98,9 @@ func initialize(ctx context.Context, d desk, o options) error {
 				return err
 			}
 		}
+	}
+	if s.choice.cloud != "" {
+		return s.installCloud(ctx, o)
 	}
 	if err := s.prepareTarget(ctx, o); err != nil {
 		return err
@@ -258,7 +262,7 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	if err != nil {
 		return err
 	}
-	if len(archives) > 0 && s.localServer {
+	if len(archives) > 0 && (s.localServer || s.cloudHost != nil) {
 		fmt.Fprintln(s.out, "공식 이미지 다운로드 및 무결성 검사 중…")
 		files, err = fetchImages(ctx, archives)
 		if err != nil {
@@ -367,7 +371,9 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 		fmt.Fprintf(&out, "최초 관리자  %s\n", admin)
 		if s.choice.mode == "remote" {
 			fmt.Fprintf(&out, "고급 접속    https://%s/ (Google 로그인·2단계 인증)\n", s.choice.domain)
-			fmt.Fprintln(&out, "내부 설치 후 AWS 구성과 월 비용 발생을 별도로 확인합니다. Google OAuth 웹 클라이언트 JSON을 준비하세요.")
+			if s.cloudHost == nil {
+				fmt.Fprintln(&out, "내부 설치 후 AWS 구성과 월 비용 발생을 별도로 확인합니다. Google OAuth 웹 클라이언트 JSON을 준비하세요.")
+			}
 		}
 	}
 	fmt.Fprintf(&out, "설치 구성    %s\n", strings.Join(initComponents, ", "))
@@ -402,7 +408,11 @@ func (s *initSession) prepareInstall(ctx context.Context, o options, source inst
 	}
 	fmt.Fprintln(s.out, "[1/5] 설치 환경 준비 중...")
 	if len(files) > 0 {
-		if err = importImages(ctx, files); err != nil {
+		importer := importImages
+		if s.cloudHost != nil {
+			importer = s.cloudHost.importImages
+		}
+		if err = importer(ctx, files); err != nil {
 			return err
 		}
 	}

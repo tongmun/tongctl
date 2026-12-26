@@ -227,13 +227,19 @@ func runWorker(ctx context.Context, p workerInput, socket string, cmd *exec.Cmd)
 		return err
 	}
 	conn.Close()
-	listener, err := net.Listen("unix", socket)
+	network := "unix"
+	if socket == "127.0.0.1:18444" {
+		network = "tcp4"
+	}
+	listener, err := net.Listen(network, socket)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	if err = os.Chmod(socket, 0600); err != nil {
-		return err
+	if network == "unix" {
+		if err = os.Chmod(socket, 0600); err != nil {
+			return err
+		}
 	}
 	server := http.Server{Handler: workerProxy(p.Domain, addr, conf), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 64 << 10, ErrorLog: log.New(io.Discard, "", 0)}
 	defer server.Close()
@@ -250,7 +256,7 @@ func runWorker(ctx context.Context, p workerInput, socket string, cmd *exec.Cmd)
 }
 
 // 전용 자식 프로세스만 진입한다. 상위 명령은 서버와 SSH를 함께 중단할 수 있다.
-func workerMain() error {
+func workerMain(origin bool) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	var p workerInput
@@ -264,6 +270,16 @@ func workerMain() error {
 		return errors.New("잘못된 중계 설정")
 	}
 	clear(raw)
+	if origin {
+		if !wizardDomain(p.Domain) || !initNames.MatchString(p.Current) || !initNames.MatchString(p.UID) {
+			return errGatePlan
+		}
+		cmd, err := p.portCommand()
+		if err != nil {
+			return err
+		}
+		return runWorker(ctx, p, "127.0.0.1:18444", cmd)
+	}
 	socket, err := p.socket()
 	if err != nil {
 		return err

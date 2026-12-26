@@ -103,7 +103,7 @@ func TestModeWizardStop(t *testing.T) {
 }
 
 func TestModeAdvancedUnavailable(t *testing.T) {
-	for _, option := range []string{"1", "2"} {
+	for _, option := range []string{"2"} {
 		s, out := wizardSession("2\n"+option+"\n", "", 0)
 		_, err := s.chooseMode(t.Context(), "")
 		if err == nil || !strings.Contains(err.Error(), "준비 중") || !strings.Contains(out.String(), "CloudFront") || strings.Contains(out.String(), "이메일") {

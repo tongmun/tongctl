@@ -13,12 +13,13 @@ import (
 const wizardLocalAdmin = "local@localhost.invalid"
 
 type modeChoice struct {
-	mode, admin, domain string
-	port                int
+	mode, admin, domain, cloud string
+	port                       int
 }
 
 // 입력을 마칠 때까지 기존 관리자와 클러스터 상태를 바꾸지 않는다.
 func (s *initSession) chooseMode(ctx context.Context, target string) (modeChoice, error) {
+	cloud := ""
 	for target == "" {
 		v, err := s.modeAnswer(ctx, `통문을 어떻게 사용하시겠습니까?
 
@@ -36,7 +37,7 @@ func (s *initSession) chooseMode(ctx context.Context, target string) (modeChoice
 			for target == "" {
 				choice, err := s.modeAnswer(ctx, `고급 설치 방식을 선택하세요.
 
-1. AWS EC2 인스턴스에 k3s 설치 (준비 중)
+1. AWS EC2 인스턴스에 k3s 설치
 2. AWS EKS와 워커 노드 2개 사용 (준비 중)
 3. 로컬 컴퓨터를 AWS 바스티온(t4g.nano)을 통해 연결
 
@@ -49,7 +50,9 @@ func (s *initSession) chooseMode(ctx context.Context, target string) (modeChoice
 				switch choice {
 				case "3":
 					target = "remote"
-				case "1", "2":
+				case "1":
+					target, cloud = "remote", "ec2"
+				case "2":
 					return modeChoice{}, errors.New("선택한 고급 설치 방식은 준비 중입니다. 설치를 시작하지 않았습니다")
 				default:
 					fmt.Fprintln(s.out, "1, 2, 3 중 하나를 선택하세요.")
@@ -71,7 +74,9 @@ func (s *initSession) chooseMode(ctx context.Context, target string) (modeChoice
 		}
 		return modeChoice{mode: target, admin: admin, port: port}, nil
 	case "remote":
-		return s.chooseRemote(ctx)
+		c, err := s.chooseRemote(ctx)
+		c.cloud = cloud
+		return c, err
 	default:
 		return modeChoice{}, errors.New("운영 모드는 local 또는 remote를 지정하세요")
 	}

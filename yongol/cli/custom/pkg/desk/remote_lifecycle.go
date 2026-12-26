@@ -37,13 +37,19 @@ func (a *remoteSite) explain(out io.Writer) {
 	}
 	fmt.Fprintf(out, "\n고급 설치 · AWS 계정 ****%s · https://%s/\n", a.accountID[8:], a.domain)
 	fmt.Fprintf(out, "재사용    Route 53 공개 호스팅 영역 %s · 도메인 구매와 호스팅 영역 생성 없음\n", a.zone)
-	fmt.Fprintf(out, "%s    %s · 서울 VPC·서브넷·인터넷 게이트웨이·라우팅·보안 그룹, EC2 t4g.nano·EBS·공인 IPv4, VPC Flow Logs와 CloudWatch 로그, 로그 기록 및 DNS 인증 전용 IAM 역할·프로필\n", action(a.host), a.stackName(hostRegion))
+	if a.cloud != "" {
+		a.explainCloud(out, action(a.host))
+	} else {
+		fmt.Fprintf(out, "%s    %s · 서울 VPC·서브넷·인터넷 게이트웨이·라우팅·보안 그룹, EC2 t4g.nano·EBS·공인 IPv4, VPC Flow Logs와 CloudWatch 로그, 로그 기록 및 DNS 인증 전용 IAM 역할·프로필\n", action(a.host), a.stackName(hostRegion))
+	}
 	fmt.Fprintf(out, "%s    %s · CloudFront VPC 원본·배포·원본 요청 정책, ACM 인증서·DNS 검증과 서비스 A 별칭, WAF·IP 집합\n", action(a.edge), a.stackName(edgeRegion))
 	fmt.Fprintf(out, "변경    SSH 접근은 %s/32, 원본 HTTPS는 CloudFront 관리 보안 그룹으로 제한합니다. 기존 터널을 중단한 뒤 관리자 IP에서만 한국 내 접속을 엽니다.\n", a.homeIP)
 	fmt.Fprintln(out, "사전 조건    원격 설치 검증을 지원하는 통문·GateMan 이미지가 필요합니다. 구버전에서는 검증이 실패해도 이미 생성한 자원에 요금이 발생합니다.")
 	fmt.Fprintln(out, "통문 로그인·GateMan mTLS·전용 SSH 연결을 설정합니다. WAF의 동적 차단 목록 동기화는 포함하지 않습니다.")
 	fmt.Fprintln(out, "Let's Encrypt 약관 https://letsencrypt.org/repository/ · 원본 공개 인증서 발급과 자동 갱신에 Route 53 인증용 TXT 레코드를 일시 변경합니다. 도메인은 인증서 투명성 로그에 공개됩니다.")
-	fmt.Fprintln(out, remoteCosts)
+	if a.cloud == "" {
+		fmt.Fprintln(out, remoteCosts)
+	}
 	fmt.Fprintln(out, residualCosts)
 }
 
@@ -60,9 +66,11 @@ func (a *remoteSite) approve(ctx context.Context, s *initSession) error {
 	if err = s.approveRemote(ctx, "위 약관에 동의하고 유료 자원과 권한 변경 및 관리자 전용 접속을 승인하시겠습니까?"); err != nil {
 		return err
 	}
-	id, err := s.cluster(ctx)
-	if err != nil || id != s.uid {
-		return errors.New("계획을 확인한 클러스터와 현재 대상이 다릅니다")
+	if a.cloud == "" {
+		id, err := s.cluster(ctx)
+		if err != nil || id != s.uid {
+			return errors.New("계획을 확인한 클러스터와 현재 대상이 다릅니다")
+		}
 	}
 	account, err := a.account(ctx, a.profile)
 	if err != nil || account != a.accountID {
@@ -84,11 +92,15 @@ func (s *initSession) remoteMode(ctx context.Context, c modeChoice, fresh bool) 
 	if a == nil || c.domain != a.domain {
 		return errors.New("AWS 사전 점검이 필요합니다")
 	}
-	if err := a.inventory(ctx, s.uid); err != nil {
-		return err
-	}
-	if err := a.approve(ctx, s); err != nil {
-		return err
+	if a.cloud == "" {
+		if err := a.inventory(ctx, s.uid); err != nil {
+			return err
+		}
+		if err := a.approve(ctx, s); err != nil {
+			return err
+		}
+	} else if !a.approved || s.cloudHost == nil {
+		return errors.New("AWS 설치 대상 미확인")
 	}
 	if err := s.prepareGoogle(ctx, c); err != nil {
 		return err
@@ -110,11 +122,13 @@ func (s *initSession) remoteMode(ctx context.Context, c modeChoice, fresh bool) 
 			retErr = errors.Join(retErr, fmt.Errorf("외부 차단을 완전히 확인하지 못했습니다. AWS와 터널 상태를 확인하세요. %w", closeErr))
 		}
 	}()
-	if err := stopRelay(ctx, s.uid); err != nil {
-		return err
-	}
-	if err := a.provision(ctx, s.uid); err != nil {
-		return err
+	if a.cloud == "" {
+		if err := stopRelay(ctx, s.uid); err != nil {
+			return err
+		}
+		if err := a.provision(ctx, s.uid); err != nil {
+			return err
+		}
 	}
 	if s.authenticate != nil {
 		if err := s.authenticate(ctx); err != nil {
@@ -131,7 +145,11 @@ func (s *initSession) remoteMode(ctx context.Context, c modeChoice, fresh bool) 
 	if err := s.setRemoteGate(ctx, c.domain, true); err != nil {
 		return err
 	}
-	if err := a.connect(ctx, s); err != nil {
+	if a.cloud != "" {
+		if err := s.startCloudGate(ctx); err != nil {
+			return err
+		}
+	} else if err := a.connect(ctx, s); err != nil {
 		return err
 	}
 	if err := a.access(ctx, "Verify"); err != nil {
@@ -194,7 +212,12 @@ func (s *initSession) edgeMarker(ctx context.Context, domain, level string) erro
 
 // 바스티온과 웹 입구 중 한쪽이 끊겨도 나머지 차단 절차를 각각 시도한다.
 func (s *initSession) closeExternal(ctx context.Context, a *remoteSite, gate bool) error {
-	relayErr := stopRelay(ctx, s.uid)
+	var relayErr error
+	if a.cloud == "" {
+		relayErr = stopRelay(ctx, s.uid)
+	} else if gate {
+		relayErr = s.cloudHost.stopGate(ctx)
+	}
 	var gateErr error
 	if gate {
 		gateErr = s.setRemoteGate(ctx, a.domain, false)

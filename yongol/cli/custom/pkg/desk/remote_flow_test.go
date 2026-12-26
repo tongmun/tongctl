@@ -34,24 +34,26 @@ esac
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	for _, access := range []string{"yes", "no"} {
-		t.Setenv("DENIED", access)
-		var out bytes.Buffer
-		d := desk{out: &out, in: strings.NewReader("2\n3\nadmin@example.com\njw.tongmun.com\n\n")}
-		err := initialize(t.Context(), d, options{})
-		if err == nil || strings.Contains(strings.ReplaceAll(out.String(), "인스턴스에 k3s 설치 (준비 중)", ""), "k3s") || strings.Contains(out.String(), "유료 자원") {
-			t.Fatal(err, out.String())
-		}
-		if access == "yes" {
-			if !errors.Is(err, awsDenied) || !strings.Contains(out.String(), "route53:ListHostedZones") {
+	for _, option := range []string{"1", "3"} {
+		for _, access := range []string{"yes", "no"} {
+			t.Setenv("DENIED", access)
+			var out bytes.Buffer
+			d := desk{out: &out, in: strings.NewReader("2\n" + option + "\nadmin@example.com\njw.tongmun.com\n\n")}
+			err := initialize(t.Context(), d, options{})
+			if err == nil || strings.Contains(strings.ReplaceAll(out.String(), "인스턴스에 k3s 설치", ""), "k3s") || strings.Contains(out.String(), "유료 자원") {
 				t.Fatal(err, out.String())
 			}
-		} else if !strings.Contains(err.Error(), "공개 호스팅 영역이 없습니다") {
-			t.Fatal(err)
+			if access == "yes" {
+				if !errors.Is(err, awsDenied) || !strings.Contains(out.String(), "route53:ListHostedZones") {
+					t.Fatal(err, out.String())
+				}
+			} else if !strings.Contains(err.Error(), "공개 호스팅 영역이 없습니다") {
+				t.Fatal(err)
+			}
 		}
 	}
-}
 
+}
 func TestRemoteApprovalAndDisclosure(t *testing.T) {
 	for _, reply := range []string{"", "\n", "n\n", "yes\n"} {
 		var out bytes.Buffer

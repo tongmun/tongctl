@@ -149,8 +149,14 @@ func (a *remoteSite) connect(ctx context.Context, s *initSession) error {
 	if !relayPublicIP(ip) {
 		return errors.New("바스티온의 현재 공인 IPv4를 확인하세요")
 	}
-	if relayHostKnown(s.uid, a.domain, id) {
-		return s.startRelay(ctx, a.domain, id, ip, "")
+	uid := s.uid
+	start := func(console string) error { return s.startRelay(ctx, a.domain, id, ip, console) }
+	if a.cloud != "" {
+		uid = a.owner
+		start = func(console string) error { return s.bindHost(a, id, ip, console) }
+	}
+	if relayHostKnown(uid, a.domain, id) {
+		return start("")
 	}
 	fmt.Fprintln(a.out, "바스티온 초기 설정과 EC2 콘솔의 호스트 키 확인을 기다립니다.")
 	for {
@@ -162,7 +168,7 @@ func (a *remoteSite) connect(ctx context.Context, s *initSession) error {
 			console = string(data)
 		}
 		if strings.Contains(console, "TONGMUN_HOST_ED25519=") {
-			return s.startRelay(ctx, a.domain, id, ip, console)
+			return start(console)
 		}
 		if sleep(ctx, 8*time.Second) != nil {
 			return errors.New("바스티온의 호스트 키가 아직 확인되지 않았습니다. 공개 경로는 닫아 둡니다")
