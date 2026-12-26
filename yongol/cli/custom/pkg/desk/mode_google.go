@@ -10,6 +10,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	tm "github.com/tangine/tangine/go/pkg/tangine"
+	"tongctl/internal/tangdown/cli/services/policy"
 )
 
 // 기존 키를 다시 만들면 이미 등록한 인증 앱을 사용할 수 없으므로,
@@ -52,12 +55,20 @@ func (s *initSession) googleInput(ctx context.Context, c modeChoice) (map[string
 		return nil, err
 	}
 	defer clear(data)
-	return googleCredentials(data, c.admin, redirect)
+	if !wizardDomain(c.domain) {
+		return nil, errors.New("Google 로그인 도메인 오류")
+	}
+	return googleCredentialsConfirm(data, c.admin, redirect, func() (string, error) {
+		return s.modeAnswer(ctx, "JSON에 리디렉션 목록이 없습니다. Google 콘솔에 등록한 콜백이 다음 주소와 일치할 때만 주소 전체를 입력하세요. 취소 [q]\n"+redirect)
+	})
 }
 
 var googleWebID = regexp.MustCompile("^[a-zA-Z0-9_-]+[.]apps[.]googleusercontent[.]com$")
 
 func googleCredentials(data []byte, admin, redirect string) (map[string][]byte, error) {
+	return googleCredentialsConfirm(data, admin, redirect, nil)
+}
+func googleCredentialsConfirm(data []byte, admin, redirect string, confirm func() (string, error)) (map[string][]byte, error) {
 	v, err := bundleJSON(data)
 	obj, _ := v.(map[string]any)
 	web, _ := obj["web"].(map[string]any)
@@ -71,7 +82,20 @@ func googleCredentials(data []byte, admin, redirect string) (map[string][]byte, 
 		return nil, errors.New("Google 클라이언트 ID 또는 보안 비밀번호 형식을 확인하세요")
 	}
 	uris, _ := web["redirect_uris"].([]any)
-	if !slices.Contains(uris, any(redirect)) {
+	_, present := web["redirect_uris"]
+	if !present && confirm != nil {
+		answer, e := confirm()
+		if e != nil {
+			return nil, e
+		}
+		domain := strings.TrimSuffix(strings.TrimPrefix(redirect, "https://"), "/v1/login")
+		facts := tm.NewContext()
+		facts.Set("callback", map[string]any{"confirmed": answer == redirect && wizardDomain(domain) && redirect == "https://"+domain+"/v1/login", "present": present})
+		score, _ := policy.CheckingConfirmCallback(facts, nil)
+		if score <= 0 {
+			return nil, errors.New("등록한 HTTPS 콜백 주소와 설치 주소가 일치하지 않습니다")
+		}
+	} else if !slices.Contains(uris, any(redirect)) {
 		return nil, errors.New("Google 콘솔에 " + redirect + " 주소를 정확히 등록하고 JSON을 다시 내려받으세요")
 	}
 	// OAuth 제공자의 주소는 파일에서 읽지 않는다. 통문의 Google issuer를 사용한다.

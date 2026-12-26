@@ -98,3 +98,24 @@ func TestModeGoogleReject(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingGoogleCallback(t *testing.T) {
+	const redirect = "https://site.example.org/v1/login"
+	const list = `,"redirect_uris":["https://site.example.org/v1/login"]`
+	for _, c := range []struct {
+		field, answer string
+		ask, ok       bool
+	}{
+		{"", redirect, true, true}, {"", "y", true, false}, {"", redirect + "/", true, false},
+		{`,"redirect_uris":null`, redirect, false, false}, {`,"redirect_uris":[]`, redirect, false, false},
+		{`,"redirect_uris":["https://other.example.org/v1/login"]`, redirect, false, false}, {list, "", false, true},
+	} {
+		raw := strings.Replace(sampleWebJSON, list, c.field, 1)
+		asked := false
+		data := []byte(raw)
+		m, err := googleCredentialsConfirm(data, "admin@example.org", redirect, func() (string, error) { asked = true; return c.answer, nil })
+		if asked != c.ask || (err == nil) != c.ok || string(data) != raw || c.ok && string(m["TONGMUN_OIDC_REDIRECT_URL"]) != redirect {
+			t.Fatal("콜백 확인 범위 오류")
+		}
+	}
+}
