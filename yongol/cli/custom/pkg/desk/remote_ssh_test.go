@@ -33,6 +33,9 @@ func TestRelayBoot(t *testing.T) {
 	if strings.Index(text, "systemctl reload sshd") > strings.Index(text, key) || strings.Contains(text, "PRIVATE KEY") {
 		t.Fatal("key enabled before sshd configuration or private key present")
 	}
+	if !strings.Contains(text, "swapon $swap\ndnf -qy install nginx certbot openssl jq\nswapoff $swap") {
+		t.Fatal("설치용 스왑 순서")
+	}
 	if strings.Index(text, relayMarker) < strings.LastIndex(text, "nginx") {
 		t.Fatal("host key exposed as ready before setup")
 	}

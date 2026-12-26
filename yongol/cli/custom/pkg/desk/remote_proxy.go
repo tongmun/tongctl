@@ -24,7 +24,14 @@ func relayProxySetup(domain, zoneID string) (string, error) {
 // AWS CLI는 AL2023 표준 AMI에 포함된다. DNS 검사 결과를 로그에 쓰지 않는다.
 // nginx는 표준 출력·오류에 요청이나 인증 자료를 남기지 않는다.
 const relayHTTPS = `
+swap=/var/tm-swap
+dd if=/dev/zero of=$swap bs=1M count=1024 status=none
+chmod 600 $swap
+mkswap $swap
+swapon $swap
 dnf -qy install nginx certbot openssl jq
+swapoff $swap
+truncate -s 0 $swap
 command -v aws >/dev/null
 cat >/usr/local/sbin/tm-dns <<'DNS'
 #!/bin/bash
