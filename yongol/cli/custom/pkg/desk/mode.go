@@ -221,6 +221,7 @@ func modePatch(dep obj, c modeChoice, owner string) ([]byte, error) {
 	ann := child(meta, "annotations")
 	const base = "/spec/template/spec/containers/0/"
 	var ops []obj
+	replace := func(path string, value any) { ops = append(ops, obj{"op": "replace", "path": path, "value": value}) }
 	set := func(path string, value any) { ops = append(ops, obj{"op": "add", "path": path, "value": value}) }
 	if ann == nil {
 		set("/metadata/annotations", obj{})
@@ -272,13 +273,13 @@ func modePatch(dep obj, c modeChoice, owner string) ([]byte, error) {
 			found = true
 			ref := child(v, "valueFrom", "secretKeyRef")
 			if word(ref, "name") != secret || word(ref, "key") != key {
-				set(path, obj{"name": name, "valueFrom": obj{"secretKeyRef": obj{"name": secret, "key": key}}})
+				replace(path, obj{"name": name, "valueFrom": obj{"secretKeyRef": obj{"name": secret, "key": key}}})
 			}
 		case "TONGMUN_LOCAL_PORT", "TONGMUN_LOCAL_ADMIN", "TONGMUN_REMOTE_ADMIN":
 			if val, ok := desired[name]; !ok {
 				ops = append(ops, obj{"op": "remove", "path": path})
 			} else if word(v, "value") != val {
-				set(path, obj{"name": name, "value": val})
+				replace(path, obj{"name": name, "value": val})
 			}
 		}
 	}

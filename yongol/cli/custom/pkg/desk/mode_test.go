@@ -21,6 +21,15 @@ func TestModeTransitions(t *testing.T) {
 		if err != nil || !json.Valid(b) {
 			t.Fatal(err, string(b))
 		}
+		var ops []struct{ Op, Path string }
+		if err := json.Unmarshal(b, &ops); err != nil {
+			t.Fatal(err)
+		}
+		for _, op := range ops {
+			if strings.Contains(op.Path, "/env/") && !strings.HasSuffix(op.Path, "/-") && op.Op == "add" {
+				t.Fatalf("array insert duplicates env: %s", op.Path)
+			}
+		}
 		for _, part := range includes {
 			if !strings.Contains(string(b), part) {
 				t.Fatal(part, string(b))
